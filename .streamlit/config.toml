@@ -1,0 +1,27 @@
+[theme]
+base = "dark"
+primaryColor = "#F58A3A"
+backgroundColor = "#0C0B0B"
+secondaryBackgroundColor = "#1D1917"
+textColor = "#F6EEE8"
+borderColor = "#59483D"
+font = "sans serif"
+headingFont = "Cinzel"
+headingFontWeights = [700, 700, 700, 600, 600, 600]
+paddingTop = "1.5rem"
+baseRadius = "0.5rem"
+showSidebarBorder = true
+showWidgetBorder = true
+chartCategoricalColors = ["#F58A3A", "#7CA9D3", "#F5C27A", "#B6A1D8"]
+
+[[theme.fontFaces]]
+family = "Cinzel"
+url = "app/static/cinzel-latin.woff2"
+weight = "600 700"
+
+[server]
+headless = true
+enableStaticServing = true
+
+[browser]
+gatherUsageStats = false

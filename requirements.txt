@@ -1,0 +1,6 @@
+databricks-sdk
+duckdb>=1.4
+pyarrow
+streamlit>=1.68
+plotly
+pandas
