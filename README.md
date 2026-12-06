@@ -47,6 +47,17 @@ Para publicar la app:
 - Reserva espacio para la retención más un snapshot temporal. Con dos versiones de unos 77 MiB, el mínimo operativo ronda los 231 MiB más margen, especialmente si se aplazan limpiezas. En un volumen efímero, un reemplazo o reinicio del alojamiento puede perder la versión anterior; el sincronizador la repoblará desde Gold cuando vuelva a estar disponible. Para mantener servicio durante caídas simultáneas del alojamiento y Databricks, usa un volumen persistente. Los Parquet, estado local y credenciales están excluidos de Git.
 - Revisa los logs del sincronizador para diagnóstico. La interfaz solo muestra estado, fechas y antigüedad, sin información técnica de fallos.
 
+### Instancia pública en Render
+
+Crea un Web Service Python en la raíz del repositorio. Usa Python 3.12 (por ejemplo, `PYTHON_VERSION=3.12.16`) y configura estos comandos.
+
+| Campo | Valor |
+|---|---|
+| Build Command | `python -m pip install -r requirements-render.txt` |
+| Start Command | `bash serving/start_render.sh` |
+
+Guarda en Render `DATABRICKS_HOST`, `DATABRICKS_CLIENT_ID` y `DATABRICKS_CLIENT_SECRET` para el principal de servicio de solo lectura. El script arranca el sincronizador y Streamlit en la misma instancia. Streamlit recibe una lista explícita de variables y usa los snapshots locales de `pro_coc`. Configura `COC_PUBLIC_URL` con la URL HTTPS pública para los enlaces compartidos.
+
 ## Qué mide cada vista
 
 | Vista | Fuente en Gold | Alcance |
