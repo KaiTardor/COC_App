@@ -1,0 +1,125 @@
+"""Consultas de búsqueda y perfiles sobre el snapshot."""
+
+from app.services.database import query
+
+
+ENTITIES = {
+    "clan": ("dim_clan", "clan_tag", "clan_name"),
+    "player": ("dim_player", "player_tag", "player_name"),
+}
+
+
+def search_entities(snapshot, kind, term):
+    table, tag, name = ENTITIES[kind]
+    source = {"clan": "fct_war_results", "player": "fct_war_player_participation"}[kind]
+    normalized_tag = "#" + term.lstrip("#").upper()
+    return query(snapshot, f"""
+        with matches as (
+            select id_{kind}, {tag} as tag, coalesce({name}, {tag}) as name,
+                   row_number() over (
+                       order by ({tag} = ?) desc, (lower({name}) = lower(?)) desc,
+                                lower({name}) nulls last, {tag}
+                   ) as position
+            from {table}
+            where {tag} = ? or (? and contains(lower({name}), lower(?)))
+            order by position
+            limit 15
+        )
+        select m.tag, m.name, count(f.id_{kind}) as wars
+        from matches m
+        left join {source} f using (id_{kind})
+        group by m.tag, m.name, m.position
+        order by m.position
+    """, [normalized_tag, term, normalized_tag, not term.startswith("#"), term]).to_pylist()
+
+
+def entity_profile(snapshot, kind, tag):
+    table, tag_column, _ = ENTITIES[kind]
+    columns = {
+        "clan": "clan_tag, clan_name, clan_level",
+        "player": "player_tag, player_name, town_hall_level",
+    }
+    return query(snapshot, f"""
+        select {columns[kind]}
+        from {table}
+        where {tag_column} = ?
+    """, [tag]).to_pylist()
+
+
+def history_months(snapshot, kind, tag):
+    if kind == "clan":
+        source = "fct_war_results join dim_clan using (id_clan)"
+        tag_column = "clan_tag"
+    else:
+        source = "player_war_performance join dim_player using (id_player)"
+        tag_column = "player_tag"
+    return [row["month"] for row in query(snapshot, f"""
+        select distinct strftime(month_start_date, '%Y-%m') as month
+        from {source} where {tag_column} = ? and month_start_date is not null
+        order by month desc
+    """, [tag]).to_pylist()]
+
+
+def clan_record(snapshot, tag, month, war_type):
+    return query(snapshot, """
+        select w.month_start_date as month, w.war_type, w.round_number,
+               o.clan_name as opponent, o.clan_tag as opponent_tag,
+               w.result, w.stars, w.destruction_pct, w.attacks_used, w.attacks_available
+        from fct_war_results w
+        join dim_clan c on c.id_clan = w.id_clan
+        left join dim_clan o on o.id_clan = w.id_opponent_clan
+        where c.clan_tag = ? and (? is null or w.month_start_date = cast(? as date))
+              and (? is null or w.war_type = ?)
+        order by month desc, w.war_type, w.round_number desc, w.id_war_result
+    """, [tag, month, month, war_type, war_type]).to_pandas()
+
+
+def clan_players(snapshot, tag, month, war_type):
+    return query(snapshot, """
+        select coalesce(p.player_name, p.player_tag) as player, p.player_tag as tag,
+               sum(w.wars_played)::bigint as wars,
+               sum(w.scored_attacks)::bigint as sample, sum(w.attack_stars)::bigint as stars,
+               sum(w.attack_stars) / nullif(sum(w.scored_attacks), 0) as avg_stars,
+               100 * sum(w.triples) / nullif(sum(w.scored_attacks), 0) as triple_rate
+        from player_war_performance w
+        join dim_clan c on c.id_clan = w.id_clan
+        join dim_player p on p.id_player = w.id_player
+        where c.clan_tag = ? and (? is null or w.month_start_date = cast(? as date))
+              and (? is null or w.war_type = ?)
+        group by p.player_name, p.player_tag
+        order by sum(w.attack_stars) desc nulls last, sample desc, tag
+        limit 100
+    """, [tag, month, month, war_type, war_type]).to_pandas()
+
+
+def player_record(snapshot, tag, month, war_type):
+    return query(snapshot, """
+        select w.month_start_date as month, w.war_type, w.round_number,
+               c.clan_name as clan, c.clan_tag, w.town_hall_level as th,
+               w.attacks_available, w.attacks_used, w.attacks_unused, w.scored_attacks,
+               w.attack_stars, w.attacks_with_destruction, w.destruction_sum, w.triples,
+               w.recorded_defenses, w.max_stars_conceded, w.triples_conceded
+        from fct_war_player_participation w
+        join dim_player p on p.id_player = w.id_player
+        left join dim_clan c on c.id_clan = w.id_clan
+        where p.player_tag = ? and (? is null or w.month_start_date = cast(? as date))
+              and (? is null or w.war_type = ?)
+        order by month desc, w.war_type, w.round_number desc, w.id_participation
+    """, [tag, month, month, war_type, war_type]).to_pandas()
+
+
+def attack_breakdown(snapshot, kind, tag, month, war_type):
+    """Aggregate before sending any rows to the interface."""
+    table, tag_column, _ = ENTITIES[kind]
+    join_column = {"clan": "id_attacker_clan", "player": "id_attacker"}
+    return query(snapshot, f"""
+        select a.attacker_th, a.defender_th, a.stars, a.war_type, count(*) as attacks,
+               sum(a.destruction_pct) as destruction_sum,
+               count(a.destruction_pct) as attacks_with_destruction
+        from fct_war_attacks a
+        join {table} e on e.id_{kind} = a.{join_column[kind]}
+        where e.{tag_column} = ? and (? is null or a.month_start_date = cast(? as date))
+              and (? is null or a.war_type = ?)
+        group by all
+        order by a.attacker_th, a.defender_th, a.stars, a.war_type
+    """, [tag, month, month, war_type, war_type]).to_pandas()
