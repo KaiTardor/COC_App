@@ -1,8 +1,29 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="202" height="42" viewBox="0 0 202 42" role="img" aria-labelledby="title">
-  <title id="title">COC Analytics</title>
-  <path d="M3 5h32v18c0 7-8 12-16 17C11 35 3 30 3 23z" fill="#211710" stroke="#F58A3A" stroke-width="2"/>
-  <path d="m19 11 2.2 4.5 5 .7-3.6 3.5.9 5-4.5-2.4-4.5 2.4.9-5-3.6-3.5 5-.7z" fill="#F58A3A"/>
-  <path d="m12 28 7 4 7-4" fill="none" stroke="#F58A3A" stroke-width="1.5" stroke-linecap="round"/>
-  <text x="45" y="21" fill="#F6EEE8" font-family="system-ui, sans-serif" font-size="18" font-weight="700">COC Analytics</text>
-  <text x="46" y="35" fill="#DEAC88" font-family="system-ui, sans-serif" font-size="10">Clash of Clans</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="184" height="44" viewBox="0 0 184 44" role="img" aria-labelledby="title">
+  <title id="title">ClanReport</title>
+  <defs>
+    <path id="letter-c" d="M1 0h4v1H2v5h3v1H1V6H0V1h1z"/>
+    <path id="letter-l" d="M0 0h2v6h3v1H0z"/>
+    <path id="letter-a" fill-rule="evenodd" d="M1 0h3v1h1v6H3V5H2v2H0V1h1zm1 2v2h1V2z"/>
+    <path id="letter-n" d="M0 0h2v1h1v2h1V0h1v7H3V6H2V4H1v3H0z"/>
+    <path id="letter-r" fill-rule="evenodd" d="M0 0h4v1h1v2H4v1H3v1h1v1h1v1H3V6H2v1H0zm2 1v2h1V1z"/>
+    <path id="letter-e" d="M0 0h5v1H2v2h2v1H2v2h3v1H0z"/>
+    <path id="letter-p" fill-rule="evenodd" d="M0 0h4v1h1v2H4v1H2v3H0zm2 1v2h1V1z"/>
+    <path id="letter-o" fill-rule="evenodd" d="M1 0h3v1h1v5H4v1H1V6H0V1h1zm1 1v5h1V1z"/>
+    <path id="letter-t" d="M0 0h5v1H3v6H2V1H0z"/>
+  </defs>
+  <path fill="#321b12" stroke="#f58a3a" stroke-width="2"
+        d="M8 13h7V9h12v4h8v15h-3v5h-5v4h-5v4h-5v-4h-5v-4H8v-5H5V16h3z"/>
+  <path fill="#915022" d="M10 17h8v-4h8v4h5v11h-3v4h-5v4h-4v-3h-5v-4h-4z"/>
+  <path fill="#f2bc79" d="M13 25h3v5h-3zm6-4h3v9h-3zm6-4h3v13h-3z"/>
+  <path fill="#f58a3a" d="M2 5h6v3h3v3h3v3h3v3h-3v-3h-3v-3H8v3H5v-3H2z"/>
+  <path fill="#e2aa6b" d="M17 1h5v3h3v3h3v3h3v3h-3v-3h-3V7h-3v3h-3V7h-2z"/>
+  <g transform="translate(44 15) scale(2.2)">
+    <g fill="#f6eee8">
+      <use href="#letter-c"/><use href="#letter-l" x="6"/><use href="#letter-a" x="12"/><use href="#letter-n" x="18"/>
+    </g>
+    <g fill="#f58a3a">
+      <use href="#letter-r" x="24"/><use href="#letter-e" x="30"/><use href="#letter-p" x="36"/>
+      <use href="#letter-o" x="42"/><use href="#letter-r" x="48"/><use href="#letter-t" x="54"/>
+    </g>
+  </g>
 </svg>

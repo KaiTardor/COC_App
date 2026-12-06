@@ -1,14 +1,14 @@
-"""Actividad global del histórico de guerras."""
+"""What the historical sample contains and where it has attack detail."""
 
-import plotly.express as px
 import streamlit as st
 
-from app.queries.overview import (
-    attack_distribution, global_metrics, monthly_attacks, monthly_wars, town_hall_counts,
-)
+from app.filter_labels import current_season, season_label
+from app.i18n import t
+from app.queries.analysis import normal_war_coverage
+from app.queries.overview import attack_distribution, global_metrics, monthly_attacks, monthly_wars, town_hall_counts
 from app.ui import (
-    COLORS, WAR_TYPES, chart, filters, heading, heatmap, load, metrics, number,
-    percent, ratio, snapshot_context, stars_chart, war_chart,
+    chart, filters, heading, heatmap, load, metrics, number, percent, public_table,
+    ratio, snapshot_context, stars_chart, war_chart,
 )
 
 
@@ -21,85 +21,107 @@ def select(frame, month, war_type):
 
 
 heading(
-    "Visión general",
-    "El pulso de las guerras de Clash of Clans: actividad, estrellas y enfrentamientos por ayuntamiento.",
+    "Cobertura de datos",
+    "Guerras, ataques y temporadas observados por el proyecto. El histórico no representa a todo Clash of Clans.",
     ":material/monitoring:",
 )
-snapshot, _ = snapshot_context()
-with st.spinner("Cargando el histórico de guerras…"):
+snapshot = snapshot_context()
+with st.spinner(t("Cargando la cobertura del histórico…")):
     catalog = load(global_metrics, snapshot)
     wars = load(monthly_wars, snapshot).to_pandas()
     attacks = load(monthly_attacks, snapshot).to_pandas()
-months = sorted(set(wars["month"].dropna()) | set(attacks["month"].dropna()), reverse=True)
-month, war_type = filters(months, "overview")
+
+available_months = sorted(set(wars["month"].dropna()) | set(attacks["month"].dropna()), reverse=True)
+st.subheader(t("Catálogo histórico"), anchor=False)
+with st.container(horizontal=True, gap="medium"):
+    st.caption(t("**{clans}** clanes · **{players}** jugadores",
+                 clans=number(catalog["clans"]), players=number(catalog["players"])))
+    st.caption(t("**{wars}** guerras · **{attacks}** ataques",
+                 wars=number(catalog["total_wars"]), attacks=number(catalog["attacks"])))
+    st.caption(t("**{months}** meses observados", months=number(len(available_months))))
+st.subheader(t("Cobertura de la selección"), anchor=False)
+month, war_type = filters(available_months, "coverage")
 wars, attacks = select(wars, month, war_type), select(attacks, month, war_type)
 war_count = wars["wars"].sum() if month else catalog[f"{war_type or 'total'}_wars"]
-
 metrics([
-    ("Clanes", number(catalog["clans"]), "Clanes registrados en el catálogo completo."),
-    ("Jugadores", number(catalog["players"]), "Jugadores registrados en el catálogo completo."),
-    ("Guerras únicas", number(war_count), "Cuenta cada guerra una vez, aunque se hayan capturado ambos bandos."),
-    ("Ataques", number(attacks["attacks"].sum()), "Ataques detallados registrados dentro del filtro."),
-    ("Temporadas", number(len(set(wars["month"].dropna()) | set(attacks["month"].dropna()))), "Meses con guerras o ataques en la selección."),
+    ("Guerras observadas", number(war_count), "Cada guerra se cuenta una vez por modalidad."),
+    ("Ataques con detalle", number(attacks["attacks"].sum()), "Ataques individuales recuperados dentro del filtro."),
 ])
-st.caption("Clanes y jugadores reflejan todo el catálogo. Las demás cifras responden a los filtros.")
+if not month and current_season() in set(wars["month"].dropna()) | set(attacks["month"].dropna()):
+    st.caption(t("{season}: el mes no ha terminado. Su volumen no es directamente comparable con meses anteriores.",
+                 season=season_label(current_season())))
 
-st.header("Actividad de guerra", divider="orange", anchor=False)
-if wars.empty:
-    st.info("No hay guerras para la selección. Prueba otra temporada o modalidad.")
-else:
-    with st.grid(columns=2, min_column_width=330, gap="medium"):
-        with st.container(border=True):
-            st.subheader("Guerras por temporada", anchor=False)
-            chart(war_chart(wars, x="month", y="wars", labels={"month": "Temporada", "wars": "Guerras"}),
-                  "Guerras únicas por temporada y modalidad", key="overview_wars")
-        with st.container(border=True):
-            st.subheader("Distribución por modalidad", anchor=False)
-            mix = wars.groupby("war_type", as_index=False)["wars"].sum()
-            mix["Modalidad"] = mix["war_type"].map(WAR_TYPES)
-            fig = px.pie(mix, names="Modalidad", values="wars", hole=0.62,
-                         color="Modalidad", color_discrete_map=COLORS)
-            fig.update_traces(textinfo="label+percent", insidetextorientation="horizontal")
-            chart(fig, "Proporción de guerras registradas en CWL y guerras normales", key="overview_mix")
+st.header(t("Evolución de la cobertura"), anchor=False)
+with st.grid(columns=2, min_column_width=315, gap="medium"):
+    for frame, column, label, key in (
+        (wars, "wars", "Guerras registradas", "coverage_wars"),
+        (attacks, "attacks", "Ataques individuales", "coverage_attacks"),
+    ):
+        with st.container(height="stretch"):
+            st.subheader(t(label), anchor=False)
+            if frame.empty:
+                st.info(t("No hay observaciones para este filtro."))
+                continue
+            frame = frame.assign(period=frame["month"].map(season_label))
+            fig = war_chart(frame, x="month", y=column, labels={"month": "Temporada", column: label})
+            for trace in fig.data:
+                traces = frame[frame["month"].isin(trace.x) & frame["war_type"].eq("cwl" if trace.name == "CWL" else "normal")]
+                trace.update(customdata=traces[["period"]].to_numpy(),
+                             hovertemplate=f"{t(trace.name)} · %{{customdata[0]}}<br>{t(label)}: %{{y:,.0f}}<extra></extra>")
+            chart(fig, label, key=key, height=280)
+st.caption(t("La diferencia entre modalidades refleja cómo se recopilaron los datos, no su frecuencia en todo el juego."))
 
-st.header("Rendimiento de ataque", divider="orange", anchor=False)
-if attacks.empty:
-    st.info("No hay ataques detallados para la selección. Algunas guerras solo tienen resultados colectivos.")
-    st.stop()
+if war_type != "cwl":
+    st.header(t("Qué detalle tienen las guerras normales"), anchor=False)
+    coverage = load(normal_war_coverage, snapshot, f"{month}-01" if month else None)
+    if coverage.empty:
+        st.info(t("No hay guerras normales observadas para la selección."))
+    else:
+        totals = coverage.sum(numeric_only=True)
+        st.markdown(t(
+            "Solo **{detailed} de {wars}** guerras normales tienen ataques individuales registrados. Incluso en esas guerras las capturas pueden ser parciales.",
+            detailed=number(totals["with_attacks"]), wars=number(totals["wars"]),
+        ))
+        with st.expander(t("Detalle por temporada")):
+            public_table(
+                coverage.assign(season=coverage["season"].map(season_label)).rename(columns={
+                    "season": "Temporada", "wars": "Guerras", "with_attacks": "Con ataques",
+                    "with_players": "Con participantes", "collective_only": "Solo resultados de clan",
+                }), alt="Cobertura de ataques y participantes de guerras normales por temporada",
+            )
 
-totals = attacks[["attack_stars", "scored", "triples", "destruction", "measured"]].sum()
-metrics([
-    ("Estrellas por ataque", number(ratio(totals.attack_stars, totals.scored), 2), "Solo ataques con estrellas registradas."),
-    ("Ataques de tres estrellas", percent(ratio(totals.triples, totals.scored, 100)), "Triples sobre ataques con estrellas registradas."),
-    ("Destrucción media", percent(ratio(totals.destruction, totals.measured)), "Media de ataques con destrucción registrada."),
-])
-with st.spinner("Cargando distribución de estrellas y ayuntamientos…"):
-    stars = select(load(attack_distribution, snapshot).to_pandas(), month, war_type)
-    matchups = select(load(town_hall_counts, snapshot).to_pandas(), month, war_type)
-with st.grid(columns=2, min_column_width=330, gap="medium"):
-    with st.container(border=True):
-        st.subheader("Ataques por temporada", anchor=False)
-        chart(war_chart(attacks, x="month", y="attacks", labels={"month": "Temporada", "attacks": "Ataques"}, kind="line"),
-              "Ataques detallados registrados cada temporada", key="overview_attacks")
-    with st.container(border=True):
-        st.subheader("De cero a tres estrellas", anchor=False)
-        stars_chart(stars, "overview_stars")
+if war_type != "normal":
+    st.page_link("app_pages/leagues.py", label=t("Explorar temporadas y divisiones de CWL"), icon=":material/emoji_events:")
 
-with st.grid(columns=2, min_column_width=330, gap="medium"):
-    with st.container(border=True):
-        st.subheader("Estrellas medias por temporada", anchor=False)
-        performance = attacks[attacks["scored"].gt(0)].assign(
-            average=lambda data: data["attack_stars"] / data["scored"],
-        )
-        if performance.empty:
-            st.info("No hay ataques puntuados para esta selección.")
+detail = st.expander(t("Detalle de rendimiento de la muestra"), on_change="rerun", key="coverage_detail")
+if detail.open:
+    with detail:
+        if attacks.empty:
+            st.info(t("No hay ataques detallados para la selección."))
         else:
-            fig = war_chart(performance, x="month", y="average",
-                            labels={"month": "Temporada", "average": "Estrellas por ataque"}, kind="line")
-            fig.update_yaxes(range=[0, 3])
-            chart(fig, "Evolución de estrellas por ataque para cada modalidad", key="overview_performance", height=370)
-    with st.container(border=True):
-        st.subheader("Cruces de ayuntamiento", anchor=False)
-        counts = matchups.groupby(["attacker_th", "defender_th"], as_index=False)["attacks"].sum()
-        heatmap(counts, "attacks", "Ataques", "overview_matchups")
-st.caption("La cobertura de ataques detallados puede variar entre CWL y guerras normales.")
+            totals = attacks[["attack_stars", "scored", "triples", "destruction", "measured"]].sum()
+            st.caption(t(
+                "Estrellas por ataque: {stars} · Triples: {triples} · Destrucción media: {destruction}.",
+                stars=number(ratio(totals.attack_stars, totals.scored), 2),
+                triples=percent(ratio(totals.triples, totals.scored, 100)),
+                destruction=percent(ratio(totals.destruction, totals.measured)),
+            ))
+            stars = select(load(attack_distribution, snapshot).to_pandas(), month, war_type)
+            matchups = select(load(town_hall_counts, snapshot).to_pandas(), month, war_type)
+            with st.grid(columns=2, min_column_width=315, gap="medium"):
+                with st.container(height="stretch"):
+                    st.subheader(t("Distribución de estrellas"), anchor=False)
+                    stars_chart(stars, "coverage_stars")
+                with st.container(height="stretch"):
+                    st.subheader(t("Estrellas medias por temporada"), anchor=False)
+                    trend = attacks[attacks["scored"].gt(0)].assign(
+                        average=lambda data: data["attack_stars"] / data["scored"],
+                    )
+                    if not trend.empty:
+                        chart(
+                            war_chart(trend, x="month", y="average",
+                                      labels={"month": "Temporada", "average": "Estrellas por ataque"}, kind="line"),
+                            "Estrellas medias por ataque observado de cada modalidad", key="coverage_performance",
+                        )
+            counts = matchups.groupby(["attacker_th", "defender_th"], as_index=False)["attacks"].sum()
+            heatmap(counts, "attacks", "Ataques", "coverage_matchups")

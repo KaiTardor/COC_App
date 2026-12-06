@@ -1,157 +1,132 @@
-"""Descarga y verifica snapshots analíticos de Databricks."""
+"""Download and validate immutable Gold snapshots from Databricks."""
 
 import argparse
 import hashlib
-import json
 import re
-import shutil
-
+import tempfile
 from pathlib import Path
-from uuid import uuid4
 
 from databricks.sdk import WorkspaceClient
 
+if __package__:
+    from .snapshot_store import PRO_CATALOG, SYNC_LOCK, read_json, snapshot_catalog, snapshot_id, snapshot_lock, snapshot_root, utc_timestamp
+    from .validate_snapshot import validate_snapshot
+else:  # Keep direct script execution compatible.
+    from snapshot_store import PRO_CATALOG, SYNC_LOCK, read_json, snapshot_catalog, snapshot_id, snapshot_lock, snapshot_root, utc_timestamp
+    from validate_snapshot import validate_snapshot
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
-DATA_ROOT = PROJECT_ROOT / "data" / "snapshots"
+def remote_root(catalog):
+    return f"/Volumes/{catalog}/serving/snapshots"
 
-REMOTE_ROOT = "/Volumes/pro_coc/serving/snapshots"
 
+REMOTE_ROOT = remote_root(PRO_CATALOG)
+MAX_MANIFEST_BYTES = 256 * 1024
 EXPECTED_TABLES = {
-    "dim_clan",
-    "dim_player",
-    "dim_month",
-    "dim_division",
-    "dim_cwl_group",
-    "fct_war_results",
-    "fct_war_attacks",
-    "fct_war_player_participation",
-    "cwl_player_performance",
-    "cwl_round_performance",
-    "player_war_performance",
-    "town_hall_matchups",
-    "war_format_comparison",
+    "dim_clan", "dim_player", "dim_month", "dim_division", "dim_cwl_group",
+    "fct_war_results", "fct_war_attacks", "fct_war_player_participation",
+    "cwl_player_performance", "cwl_round_performance", "player_war_performance",
+    "town_hall_matchups", "war_format_comparison",
 }
+
+
+def validate_header(document, catalog=PRO_CATALOG):
+    if type(document.get("format_version")) is not int or document["format_version"] != 1:
+        raise ValueError("Versión de formato de snapshot no admitida.")
+    if document.get("catalog") != catalog or document.get("schema") != "gold":
+        raise ValueError(f"Se esperaba un snapshot de {catalog}.gold.")
+    return snapshot_id(document.get("snapshot_id")), utc_timestamp(document.get("created_at_utc"))
 
 
 def sha256(path):
     with path.open("rb") as stream:
-        return hashlib.file_digest(
-            stream, "sha256"
-        ).hexdigest()
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def download(client, remote, local):
-
-    with client.files.download(remote).contents as source:
-        with local.open("wb") as target:
-            shutil.copyfileobj(source, target)
+def download(client, remote, local, *, max_bytes):
+    with client.files.download(remote).contents as source, local.open("xb") as target:
+        remaining = max_bytes
+        while chunk := source.read(min(1024 * 1024, remaining + 1)):
+            if len(chunk) > remaining:
+                raise ValueError(f"La descarga supera el tamaño permitido: {local.name}")
+            target.write(chunk)
+            remaining -= len(chunk)
 
 
 def verify_file(path, metadata):
-
     if path.stat().st_size != metadata["size_bytes"]:
         raise ValueError(f"Tamaño incorrecto: {path.name}")
-
     if sha256(path) != metadata["sha256"]:
         raise ValueError(f"Hash incorrecto: {path.name}")
 
 
-def download_snapshot(snapshot_id):
+def read_valid_manifest(directory, expected_id, published_at=None, *, catalog=PRO_CATALOG):
+    manifest = read_json(directory / "manifest.json")
+    identifier, created_at = validate_header(manifest, catalog)
+    if identifier != expected_id or (published_at is not None and created_at != utc_timestamp(published_at)):
+        raise ValueError("El manifiesto no coincide con la publicación solicitada.")
 
-    if not re.fullmatch(
-        r"\d{8}T\d{6}Z-[a-f0-9]{8}",
-        snapshot_id,
-    ):
-        raise ValueError("Identificador de snapshot no válido")
+    tables = manifest.get("tables")
+    if not isinstance(tables, dict) or set(tables) != EXPECTED_TABLES:
+        raise ValueError("El manifiesto debe incluir las 13 tablas de Gold.")
 
-    client = WorkspaceClient()
+    for table, metadata in tables.items():
+        if not isinstance(metadata, dict) or metadata.get("file") != f"{table}.parquet":
+            raise ValueError(f"Nombre de Parquet no válido para {table}.")
+        for field in ("rows", "delta_version", "size_bytes"):
+            minimum = 1 if field == "size_bytes" else 0
+            if type(metadata.get(field)) is not int or metadata[field] < minimum:
+                raise ValueError(f"{field} no válido para {table}.")
+        digest = metadata.get("sha256")
+        if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
+            raise ValueError(f"SHA-256 no válido para {table}.")
 
-    DATA_ROOT.mkdir(parents=True, exist_ok=True)
+    for total, field in (("total_rows", "rows"), ("total_bytes", "size_bytes")):
+        if type(manifest.get(total)) is not int or manifest[total] != sum(
+            metadata[field] for metadata in tables.values()
+        ):
+            raise ValueError(f"{total} no coincide con los metadatos de las tablas.")
+    return manifest
 
-    remote = f"{REMOTE_ROOT}/{snapshot_id}"
 
-    destination = DATA_ROOT / snapshot_id
+def verify_snapshot(directory, manifest):
+    for metadata in manifest["tables"].values():
+        verify_file(directory / metadata["file"], metadata)
+    validate_snapshot(directory, manifest)
 
-    temporary = DATA_ROOT / f".pending-{uuid4().hex}"
 
+def download_snapshot(identifier, *, root, client, published_at=None, catalog=PRO_CATALOG):
+    """Stage a publication. The caller must hold the writer lock for this root."""
+    snapshot_id(identifier)
+    destination = root / identifier
     if destination.exists():
         raise FileExistsError(destination)
 
-    temporary.mkdir()
-
-    try:
-
-        manifest_path = temporary / "manifest.json"
-
-        download(
-            client,
-            f"{remote}/manifest.json",
-            manifest_path,
-        )
-
-        manifest = json.loads(
-            manifest_path.read_text(encoding="utf-8")
-        )
-
-        assert manifest["snapshot_id"] == snapshot_id
-        assert manifest["format_version"] == 1
-        assert manifest["catalog"] == "pro_coc"
-        assert manifest["schema"] == "gold"
-        assert set(manifest["tables"]) == EXPECTED_TABLES
-
-        for table, metadata in manifest["tables"].items():
-
+    remote = f"{remote_root(catalog)}/{identifier}"
+    with tempfile.TemporaryDirectory(dir=root, prefix=".pending-") as directory:
+        staging = Path(directory)
+        download(client, f"{remote}/manifest.json", staging / "manifest.json", max_bytes=MAX_MANIFEST_BYTES)
+        manifest = read_valid_manifest(staging, identifier, published_at, catalog=catalog)
+        for metadata in manifest["tables"].values():
             filename = metadata["file"]
+            download(client, f"{remote}/{filename}", staging / filename, max_bytes=metadata["size_bytes"])
 
-            assert filename == f"{table}.parquet"
-
-            local = temporary / filename
-
-            download(
-                client,
-                f"{remote}/{filename}",
-                local,
-            )
-
-            verify_file(local, metadata)
-
-            print(
-                f"OK | {table:32} | "
-                f"{local.stat().st_size / 1024**2:.2f} MiB",
-                flush=True,
-            )
-
-        temporary.rename(destination)
-
-    except Exception:
-
-        shutil.rmtree(
-            temporary,
-            ignore_errors=True,
-        )
-
-        raise
-
-    print("\nSnapshot descargado y verificado.")
-    print("Destino:", destination)
-
+        verify_snapshot(staging, manifest)
+        staging.rename(destination)
     return destination
 
 
 def main():
-
-    parser = argparse.ArgumentParser()
-
-    parser.add_argument(
-        "--snapshot",
-        required=True,
-    )
-
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--snapshot", required=True, help="Identificador de la publicación de Gold")
     args = parser.parse_args()
+    root = snapshot_root()
 
-    download_snapshot(args.snapshot)
+    with snapshot_lock(root, SYNC_LOCK) as acquired:
+        if not acquired:
+            parser.exit(1, "Ya hay una sincronización en curso.\n")
+        destination = download_snapshot(args.snapshot, root=root, client=WorkspaceClient(), catalog=snapshot_catalog())
+    print(f"Snapshot descargado y validado: {destination}")
 
 
 if __name__ == "__main__":
