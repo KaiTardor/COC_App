@@ -4,3 +4,7 @@ pyarrow
 streamlit>=1.68
 plotly
 pandas
+numpy
+Pillow
+jinja2
+requests

@@ -1,0 +1,210 @@
+.st-key-report_heading h1 {
+  font-family: Silkscreen, monospace;
+  font-size: clamp(1.35rem, 3.2vw, 2rem);
+  font-weight: 400;
+  line-height: 1.3;
+}
+
+.st-key-report_shortcuts a {
+  min-height: 3.25rem;
+  border: 1px solid #59483d;
+  border-radius: 0.5rem;
+  padding-inline: 0.8rem;
+}
+
+.st-key-report_shortcuts a:focus-visible {
+  outline: 2px solid #f58a3a;
+  outline-offset: -2px;
+}
+
+.st-key-report_main_menu a {
+  min-height: clamp(4.5rem, 9vw, 5.75rem);
+  background: linear-gradient(110deg, #1d1917 35%, var(--shortcut-tint));
+  padding-inline: clamp(0.65rem, 2vw, 1.35rem);
+}
+
+.st-key-report_main_menu a p {
+  font-size: clamp(0.95rem, 2vw, 1.2rem);
+  font-weight: 650;
+  line-height: 1.4;
+  white-space: normal;
+}
+
+.st-key-report_main_menu a:hover {
+  border-color: var(--shortcut-accent);
+}
+
+.st-key-report_main_menu a:focus-visible { outline-color: var(--shortcut-accent); }
+
+[data-testid="stSidebarNav"] a {
+  min-height: 2.35rem;
+  font-size: 0.95rem;
+  font-weight: 550;
+}
+
+[data-testid="stSidebarNav"] a[aria-current="page"] {
+  background-color: #3a2a20;
+  font-weight: 550;
+}
+
+.st-key-report_profile h1 {
+  font-size: clamp(1.05rem, 3vw, 1.65rem);
+}
+
+.report-share {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.7rem;
+  color: #c6b7ad;
+  font-size: 0.88rem;
+}
+
+.report-share button {
+  padding: 0.35rem 0.55rem;
+  color: inherit;
+  background: transparent;
+  border: 1px solid #59483d;
+  border-radius: 0.45rem;
+}
+
+.report-share button:hover,
+.report-share button:focus-visible { color: #f6eee8; border-color: #f58a3a; }
+.report-share input { max-width: 100%; color: #f6eee8; background: #1d1917; }
+
+.report-format-bars {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(10rem, 1fr);
+  gap: 0.6rem 1rem;
+  align-items: center;
+  max-width: 62rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.report-format-bars meter,
+.report-format-missing {
+  box-sizing: border-box;
+  appearance: none;
+  inline-size: 100%;
+  block-size: 0.65rem;
+  border-radius: 0.3rem;
+  background: #302722;
+  overflow: hidden;
+}
+
+.report-format-bars meter::-webkit-meter-bar {
+  background: #302722;
+  border: 0;
+  border-radius: 0.3rem;
+}
+
+.report-format-bars meter::-webkit-meter-optimum-value { background: var(--format-color); }
+.report-format-bars meter::-moz-meter-bar { background: var(--format-color); }
+.report-format-cwl { --format-color: #F58A3A; }
+.report-format-normal { --format-color: #7CA9D3; }
+.report-format-missing { border: 1px dashed #78583e; background: transparent; }
+
+.report-format-axis {
+  grid-column: 2;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  color: #c6b7ad;
+  font-size: 0.8rem;
+}
+
+.report-format-axis span:nth-child(2) { text-align: center; }
+.report-format-axis span:last-child { text-align: right; }
+
+.st-key-report_main_menu a {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.st-key-report_main_menu a::after {
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 0 46%;
+  content: "";
+  background: var(--shortcut-art) no-repeat center / auto 98%;
+  transition: transform 180ms ease-out;
+  pointer-events: none;
+}
+
+.st-key-report_main_menu a:is([href="clanes"], [href$="/clanes"]) {
+  --shortcut-art: url("app/static/clan-shield.svg");
+  --shortcut-tint: #44252c;
+  --shortcut-accent: #ed8b8b;
+}
+.st-key-report_main_menu a:is([href="jugadores"], [href$="/jugadores"]) {
+  --shortcut-art: url("app/static/player-helm.svg");
+  --shortcut-tint: #28374a;
+  --shortcut-accent: #92bde3;
+}
+.st-key-report_main_menu a:is([href="cwl"], [href$="/cwl"]) {
+  --shortcut-art: url("app/static/league-cup.svg");
+  --shortcut-tint: #433217;
+  --shortcut-accent: #f1c96e;
+}
+.st-key-report_main_menu a:is([href="rankings"], [href$="/rankings"]) {
+  --shortcut-art: url("app/static/ranking-bars.svg");
+  --shortcut-tint: #342746;
+  --shortcut-accent: #c2a8eb;
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .st-key-report_main_menu a:hover::after { transform: scale(1.13); }
+}
+
+@media (max-width: 500px) {
+  .st-key-report_main_menu a::after {
+    inset-inline-start: 55%;
+    background-size: auto 72%;
+    opacity: 0.8;
+  }
+
+  [data-testid="stMetricLabel"] p {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .report-format-bars {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.25rem;
+  }
+
+  .report-format-label:not(:first-child) { margin-top: 0.4rem; }
+  .report-format-axis { grid-column: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .st-key-report_main_menu a::after { transition: none; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes report-view-in {
+    from { opacity: 0.8; transform: translateY(3px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  [role="tabpanel"]:not([hidden]):not([inert]) {
+    animation: report-view-in 180ms ease-out;
+  }
+}
+
+.st-key-report_footer p {
+  color: #c6b7ad;
+  font-size: 0.82rem;
+  line-height: 1.4;
+  margin-bottom: 0;
+}
+
+.st-key-report_footer {
+  border-top: 1px solid #392e28;
+  padding-top: 0.75rem;
+  margin-top: 0.75rem;
+}
+
+.st-key-report_footer a {
+  color: #f4aa74;
+}

@@ -1,60 +1,43 @@
 """Acceso analítico a los snapshots de Gold."""
 
-import json
-
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 import duckdb
 
+from serving.snapshot_store import READERS_LOCK, read_json, read_state, snapshot_catalog, snapshot_lock
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-
-SNAPSHOTS_ROOT = PROJECT_ROOT / "data" / "snapshots"
-
-
-def latest_snapshot():
-
-    candidates = []
-
-    for path in SNAPSHOTS_ROOT.glob("*/manifest.json"):
-
-        if path.parent.name.startswith("."):
-            continue
-
-        manifest = json.loads(
-            path.read_text(encoding="utf-8")
-        )
-
-        if manifest["catalog"] != "pro_coc":
-            continue
-
-        candidates.append((
-            manifest["created_at_utc"],
-            path.parent,
-        ))
-
-    if not candidates:
-        raise FileNotFoundError(
-            "No hay snapshots disponibles."
-        )
-
-    return max(candidates)[1]
+_pinned_snapshot: ContextVar[Path | None] = ContextVar("pinned_snapshot", default=None)
 
 
-def read_manifest(snapshot):
+@contextmanager
+def pin_active_snapshot(root):
+    """Resolve the active pointer once and protect the run from retention."""
+    with snapshot_lock(root, READERS_LOCK, shared=True, wait=True):
+        state = read_state(root)
+        snapshot = root / state.active_id if state.active_id else None
+        if snapshot is not None:
+            manifest = snapshot / "manifest.json"
+            if not manifest.is_file():
+                snapshot = None
+            elif read_json(manifest).get("catalog") != snapshot_catalog():
+                raise ValueError("El snapshot activo pertenece a otro catálogo.")
+        token = _pinned_snapshot.set(snapshot)
+        try:
+            yield state, snapshot
+        finally:
+            _pinned_snapshot.reset(token)
 
-    return json.loads(
-        (snapshot / "manifest.json").read_text(
-            encoding="utf-8"
-        )
-    )
+
+def current_snapshot():
+    return _pinned_snapshot.get()
 
 
 @contextmanager
 def connection(snapshot):
 
-    manifest = read_manifest(snapshot)
+    manifest = read_json(snapshot / "manifest.json")
 
     con = duckdb.connect(":memory:")
 
