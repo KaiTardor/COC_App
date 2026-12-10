@@ -2,6 +2,7 @@
 
 import streamlit as st
 
+from app.browser_preferences import saved_favorites
 from app.filter_labels import season_label
 from app.i18n import publication_date, t
 from app.queries.analysis import MIN_RANKED_ATTACKS, attack_seasons, matchup_levels, ranked_players
@@ -16,6 +17,7 @@ heading(
 )
 snapshot = snapshot_context()
 search_panel(snapshot, {"clan": "app_pages/clans.py", "player": "app_pages/players.py"}, key="home_search")
+saved_favorites()
 
 st.subheader(t("Explora el histórico"), anchor=False)
 with st.container(key="report_shortcuts"):

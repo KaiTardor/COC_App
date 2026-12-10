@@ -7,7 +7,8 @@ from app.filter_labels import division_label
 from app.i18n import t
 from app.queries.analysis import divisions, league_division_coverage, league_rounds, league_summary, seasons
 from app.ui import (
-    ORANGE, analysis_tabs, chart, count_label, current_season_notice, heading, load, metrics, number, public_table,
+    ORANGE, analysis_tabs, attacks_column, chart, count_label, current_season_notice, heading, load, metrics, number,
+    paired_counts, public_table,
     season_filter, select_filter, selection_note, set_filter, snapshot_context,
 )
 
@@ -41,10 +42,13 @@ def round_charts(rounds):
             fig.update_xaxes(tickvals=rounds["round_number"])
             chart(fig, "Ataques usados y disponibles por ronda CWL", key="league_round_usage", height=245)
     with st.expander(t("Muestra numérica por ronda")):
-        public_table(rounds.rename(columns={
-            "round_number": "Ronda", "sample": "Ataques puntuados", "available": "Ataques disponibles", "used": "Ataques usados",
-            "avg_stars": "Estrellas por ataque", "triples": "Triples (%)", "usage": "Uso de ataques (%)",
-        }), alt="Muestras y rendimiento numérico por ronda de CWL")
+        public_table(
+            rounds[["round_number", "avg_stars", "triples", "sample"]].rename(columns={
+                "round_number": "Ronda", "avg_stars": "Estrellas por ataque",
+                "triples": "Triples (%)", "sample": "Ataques puntuados",
+            }).assign(Ataques=paired_counts(rounds["used"], rounds["available"])),
+            column_config={"Ataques": attacks_column()}, alt="Muestras y rendimiento numérico por ronda de CWL",
+        )
 
 
 heading("Ligas CWL", "Explora la cobertura por temporada y el rendimiento por división.", ":material/emoji_events:")
@@ -57,7 +61,7 @@ if not months:
 views = ["Resumen de temporada", "Divisiones"]
 view, tab = analysis_tabs(views, "league_view")
 with tab:
-    with st.expander(t("Filtros")), st.container(horizontal=True, vertical_alignment="bottom"):
+    with st.expander(t("Filtros"), expanded=True, type="compact"), st.container(horizontal=True, vertical_alignment="bottom"):
         month = season_filter(months, "league_month", historical=False)
         date = f"{month}-01"
         division = None

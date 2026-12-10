@@ -10,23 +10,18 @@ from app.queries.analysis import clan_cwl_seasons, group_clans, league_groups
 from app.queries.profiles import (
     attack_breakdown, clan_normal_coverage, clan_players, clan_record, entity_profile, history_months,
 )
-from app.filter_labels import division_label, season_label
+from app.filter_labels import division_label, season_label, short_season_label
 from app.ui import (
-    WAR_TYPES, badge_table_data, chart, count_label, division_badge, explorer_search, filters, heading, heatmap, load, number, percent,
-    analysis_tabs, comparison_periods, format_bars, metrics, profile_heading, profile_table, public_table, ratio,
-    remembered_filter, reset_profile_filters, select_filter, selected_tag, selection_note, set_filter, snapshot_context,
+    WAR_TYPES, analysis_tabs, attacks_column, badge_table_data, chart, comparison_periods, count_label, division_badge,
+    explorer_search, filters, format_bars, heading, heatmap, load, metrics, number, paired_counts, percent,
+    profile_heading, profile_table, public_table, ratio,
+    remembered_filter, reset_profile_filters, season_axis, select_filter, selected_tag, selection_note, set_filter, snapshot_context,
     stars_chart, war_chart,
 )
 from app.view_links import CLAN_METRIC_OPTIONS, CLAN_TABS, apply_profile_link, option_key, share_profile
 
 
 RESULTS = {"win": "Victoria", "lose": "Derrota", "tie": "Empate"}
-LABELS = {
-    "month": "Temporada", "war_type": "Modalidad", "round_number": "Ronda", "opponent": "Rival",
-    "opponent_tag": "Tag rival", "opponent_badge": "Escudo rival", "result": "Resultado",
-    "stars": "Estrellas", "destruction_pct": "Destrucción (%)",
-    "attacks_used": "Usados", "attacks_available": "Disponibles",
-}
 
 
 def war_summary(record):
@@ -46,26 +41,20 @@ def war_summary(record):
     }
 
 
-def render_history(record):
+def render_history(record, *, cwl=False):
     st.subheader(t("Historial de enfrentamientos"), anchor=False)
-    st.caption(t("Los escudos proceden del catálogo histórico de clanes."))
-    history = record.assign(
-        month=record["month"].astype(str).str[:7].map(season_label),
-        war_type=record["war_type"].map(WAR_TYPES),
-        result=record["result"].map(RESULTS),
-    ).rename(columns=LABELS)
-    if "with_attack_detail" in record and record["with_attack_detail"].eq(False).fillna(False).any():
-        history["Detalle de ataques"] = record["with_attack_detail"].map(
-            {False: t("Solo resultado colectivo"), True: t("Con ataques registrados")},
-        )
-        st.caption(t("Algunas guerras tienen resultado colectivo, pero no se publicaron ataques del clan."))
-    detail_columns = ["Detalle de ataques"] if "Detalle de ataques" in history else []
-    history, column_config = badge_table_data(history, "Escudo rival")
+    history = pd.DataFrame({
+        "Escudo": record["opponent_badge"], "Rival": record["opponent"], "Resultado": record["result"].map(RESULTS),
+        "Temporada": record["month"].astype("string").str[:7].map(short_season_label, na_action="ignore"),
+        "Ataques": paired_counts(record["attacks_used"], record["attacks_available"]),
+        "Estrellas": record["stars"], "Destrucción (%)": record["destruction_pct"],
+    })
+    if cwl and record["round_number"].notna().any():
+        history.insert(4, "Ronda", record["round_number"])
+    history, column_config = badge_table_data(history, "Escudo")
     public_table(
-        history, height=315, column_config=column_config,
-        column_order=["Escudo rival", "Rival", "Resultado", "Temporada", "Modalidad", "Ronda",
-                      *detail_columns, "Tag rival", "Estrellas", "Destrucción (%)", "Usados", "Disponibles"],
-        alt="Historial del clan con escudos de sus rivales, modalidad, estrellas y resultado de cada guerra",
+        history, height=315, column_config={**column_config, "Ataques": attacks_column()},
+        alt="Historial del clan con rivales, resultados y uso de ataques",
     )
 
 
@@ -122,11 +111,15 @@ def render_trend(record):
     fig.update_yaxes(range=[0, 100], ticksuffix="%")
     chart(fig, "Tasa de victorias del clan por temporada y modalidad", key="clan_win_trend", height=270)
     with st.expander(t("Victorias y muestra por temporada")):
+        samples = pd.DataFrame({
+            "Temporada": trend["month"].map(short_season_label), "Victorias (%)": trend["rate"],
+            "Victorias": paired_counts(trend["wins"], trend["sample"]),
+        })
+        if trend["war_type"].nunique() > 1:
+            samples.insert(1, "Modalidad", trend["war_type"].map(WAR_TYPES))
         public_table(
-            trend.drop(columns="period").assign(war_type=trend["war_type"].map(WAR_TYPES), month=trend["month"].map(season_label)).rename(columns={
-                "month": "Temporada", "war_type": "Modalidad", "wins": "Victorias",
-                "sample": "Guerras con resultado", "rate": "Victorias (%)",
-            }), alt="Victorias y muestra del clan para cada temporada y modalidad",
+            samples, column_config={"Victorias": st.column_config.TextColumn(help=t("Victorias / guerras con resultado."))},
+            alt="Victorias y muestra del clan para cada temporada y modalidad",
         )
 
 
@@ -141,13 +134,14 @@ def render_balance(record):
     counts = results.groupby(["Temporada", "Resultado"], as_index=False).size().rename(columns={"size": "Guerras"})
     counts["Periodo"] = counts["Temporada"].map(season_label)
     fig = px.bar(
-        counts, x="Periodo", y="Guerras", color="Resultado", barmode="stack",
-        category_orders={"Resultado": list(RESULTS.values()), "Periodo": counts["Periodo"].drop_duplicates().tolist()},
+        counts, x="Temporada", y="Guerras", color="Resultado", barmode="stack", custom_data=["Periodo"],
+        category_orders={"Resultado": list(RESULTS.values())},
         color_discrete_map={"Victoria": "#F58A3A", "Derrota": "#7CA9D3", "Empate": "#B6A1D8"},
         pattern_shape="Resultado",
     )
+    season_axis(fig, counts["Temporada"])
     for trace in fig.data:
-        trace.update(hovertemplate=f"{t(trace.name)} · %{{x}}<br>%{{y:,.0f}} {t('guerras')}<extra></extra>")
+        trace.update(hovertemplate=f"{t(trace.name)} · %{{customdata[0]}}<br>%{{y:,.0f}} {t('guerras')}<extra></extra>")
     chart(fig, "Balance apilado de victorias, derrotas y empates por temporada", key="clan_balance", height=270)
 
 
@@ -170,7 +164,6 @@ def render_cwl(snapshot, tag, date, record, link):
         by_round = rounds.assign(won=rounds["result"].eq("win")).groupby("round_number", as_index=False).agg(
             Guerras=("war_type", "size"), Victorias=("won", "sum"), Estrellas=("stars", "mean"),
             puntuadas=("stars", "count"),
-            Destrucción=("destruction_pct", "mean"),
         ).rename(columns={"round_number": "Ronda"})
         use = rounds.dropna(subset=["attacks_used", "attacks_available"]).groupby("round_number", as_index=False).agg(
             used=("attacks_used", "sum"), available=("attacks_available", "sum"),
@@ -191,8 +184,10 @@ def render_cwl(snapshot, tag, date, record, link):
                 chart(fig, t("{metric} del clan por ronda de CWL", metric=t(label)), key=f"clan_round_{value}", height=245)
         with st.expander(t("Muestra y resultados por ronda")):
             public_table(
-                by_round[["Ronda", "Guerras", "Victorias", "Estrellas", "Destrucción", "Uso de ataques (%)"]].rename(
-                    columns={"Estrellas": "Estrellas por guerra", "Destrucción": "Destrucción (%)"}),
+                by_round[["Ronda", "Guerras", "Victorias", "Estrellas"]].rename(
+                    columns={"Estrellas": "Estrellas por guerra"},
+                ).assign(Ataques=paired_counts(by_round["used"], by_round["available"])),
+                column_config={"Ataques": attacks_column()},
                 alt="Resultados y uso de ataques del clan por ronda de CWL",
             )
     with st.spinner(t("Cargando divisiones y referencias comparables…")):
@@ -203,19 +198,21 @@ def render_cwl(snapshot, tag, date, record, link):
         if len(known_divisions) == 1:
             division_badge(*known_divisions.iloc[0])
         st.caption(t("Referencia: otros clanes de la misma división y temporada. Se muestra con al menos cinco resultados del clan, tres clanes comparables y 30 resultados de referencia."))
+        results = seasons[["season", "division_name", "win_rate", "with_result", "peer_win_rate", "peer_wars"]].copy()
+        results["season"] = results["season"].map(short_season_label)
+        if len(known_divisions) == 1 and results["division_name"].notna().all():
+            results = results.drop(columns="division_name")
+        else:
+            results["division_name"] = results["division_name"].map(division_label, na_action="ignore")
         public_table(
-            seasons.assign(
-                season=seasons["season"].map(season_label),
-                division_name=seasons["division_name"].map(lambda name: division_label(name) if pd.notna(name) else None),
-            ).drop(columns="division_id").rename(columns={
-                "season": "Temporada", "division_name": "División", "wars": "Guerras",
-                "with_result": "Con resultado", "win_rate": "Victorias del clan (%)", "usage": "Uso (%)",
-                "peer_clans": "Otros clanes", "peer_wars": "Resultados de referencia",
+            results.rename(columns={
+                "season": "Temporada", "division_name": "División", "with_result": "Con resultado",
+                "win_rate": "Victorias del clan (%)", "peer_wars": "Resultados de referencia",
                 "peer_win_rate": "Victorias de referencia (%)",
             }),
             alt="Rendimiento del clan por temporada comparado con otros clanes de la misma división",
         )
-    render_history(record)
+    render_history(record, cwl=True)
 
 
 def render_groups(snapshot, tag, groups):
@@ -241,7 +238,7 @@ def render_groups(snapshot, tag, groups):
     if not clans.empty:
         profile_table(
             clans.rename(columns={"badge_url": "Escudo", "clan_name": "Clan", "clan_tag": "Tag", "wars": "Guerras"}),
-            page="app_pages/clans.py", tag_column="Tag", badge_column="Escudo", key=f"group_roster_{tag}",
+            page="app_pages/clans.py", tag_column="Tag", badge_column="Escudo", key=f"group_roster_{tag}", show_tag=False,
             alt="Clanes observados en el grupo y guerras recuperadas",
         )
     st.caption(t("La clasificación oficial del grupo no está disponible en el histórico."))
@@ -255,20 +252,14 @@ def render_roster(snapshot, tag, date, war_type, *, key):
     if ranking.empty:
         st.info(t("No se registraron participantes en las guerras de esta selección."))
         return
-    st.caption(t(
-        "Hasta 100 jugadores, ordenados por estrellas totales. La variación es la desviación de las estrellas medias "
-        "por guerra y requiere al menos tres guerras puntuadas; un valor menor indica más regularidad. "
-        "La defensa promedia el máximo de estrellas concedidas por guerra puntuada."
-    ))
+    st.caption(t("Hasta 100 jugadores, ordenados por estrellas totales."))
     profile_table(
-        ranking.round(2).rename(columns={
-            "player": "Jugador", "tag": "Tag", "observed_th": "Último TH observado", "wars": "Guerras", "sample": "Ataques puntuados",
+        ranking[["player", "tag", "observed_th", "stars", "sample", "avg_stars", "triple_rate"]].rename(columns={
+            "player": "Jugador", "tag": "Tag", "observed_th": "Último TH observado", "sample": "Ataques puntuados",
             "stars": "Estrellas totales", "avg_stars": "Estrellas por ataque", "triple_rate": "Triples (%)",
-            "unused": "Ataques no usados", "scored_wars": "Guerras con ataque puntuado",
-            "variation": "Variación", "defended_wars": "Guerras con defensa puntuada", "defense": "Defensa (estrellas)",
         }),
-        page="app_pages/players.py", tag_column="Tag", key=key,
-        alt="Ranking histórico de jugadores del clan con muestra, uso de ataques, regularidad y defensa",
+        page="app_pages/players.py", tag_column="Tag", key=key, show_tag=False,
+        alt="Estrellas, triples y ataques puntuados de los jugadores del clan",
         leading_columns=["Jugador", "Último TH observado"],
         column_config={"Último TH observado": st.column_config.NumberColumn(
             help=t("Último ayuntamiento conocido del jugador en el histórico, independientemente de los filtros."),
@@ -371,9 +362,7 @@ with tab:
         share_profile(share, "clanes", tag, section, month, war_type, metrica=option_key(CLAN_METRIC_OPTIONS, metric))
     else:
         with st.spinner(t("Cargando las guerras del clan…")):
-            record = load(clan_record, snapshot, tag, date, war_type, True) if fixed == "normal" else load(
-                clan_record, snapshot, tag, date, war_type,
-            )
+            record = load(clan_record, snapshot, tag, date, war_type)
         selection_note(month, war_type, count_label(len(record), "guerra", "guerras"))
         if record.empty and section != "Resumen":
             if section == "CWL":

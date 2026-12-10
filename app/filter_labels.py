@@ -9,6 +9,7 @@ MONTHS = (
     "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
     "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre",
 )
+CHART_MONTHS = ("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
 DIVISIONS = {
     "Bronze": "Bronce", "Silver": "Plata", "Gold": "Oro", "Crystal": "Cristal",
     "Master": "Maestros", "Champion": "Campeones", "Titan": "Titanes",
@@ -25,6 +26,11 @@ def season_label(value):
     year, month = value.split("-")
     label = f"{t(MONTHS[int(month) - 1])} {year}"
     return f"{label} · {t('en curso')}" if value == current_season() else label
+
+
+def short_season_label(value):
+    year, month = value.split("-")
+    return f"{CHART_MONTHS[int(month) - 1]}-{year[-2:]}"
 
 
 def preferred_season(months, *, well_sampled=()):

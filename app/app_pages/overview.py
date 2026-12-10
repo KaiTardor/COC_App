@@ -2,7 +2,7 @@
 
 import streamlit as st
 
-from app.filter_labels import current_season, season_label
+from app.filter_labels import current_season, season_label, short_season_label
 from app.i18n import t
 from app.queries.analysis import normal_war_coverage
 from app.queries.overview import attack_distribution, global_metrics, monthly_attacks, monthly_wars, town_hall_counts
@@ -84,7 +84,7 @@ if war_type != "cwl":
         ))
         with st.expander(t("Detalle por temporada")):
             public_table(
-                coverage.assign(season=coverage["season"].map(season_label)).rename(columns={
+                coverage.assign(season=coverage["season"].map(short_season_label)).rename(columns={
                     "season": "Temporada", "wars": "Guerras", "with_attacks": "Con ataques",
                     "with_players": "Con participantes", "collective_only": "Solo resultados de clan",
                 }), alt="Cobertura de ataques y participantes de guerras normales por temporada",

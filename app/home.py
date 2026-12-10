@@ -7,6 +7,7 @@ from pathlib import Path
 import streamlit as st
 
 from app.i18n import LANGUAGES, language, t
+from app.browser_preferences import LANGUAGE_COOKIE, remember_language_in_browser
 from app.queries.profiles import entity_profile
 from app.activation_ui import dev_activation_enabled
 from app.services.database import pin_active_snapshot
@@ -22,21 +23,33 @@ st.html(assets / "clanreport.css")
 
 def remember_language():
     st.session_state["report_locale"] = st.session_state["report_language"]
+    st.session_state["browser_language_change"] = st.session_state["report_language"]
 
 
 requested_language = st.query_params.get("lang", "").upper()
 view_link = st.query_params.to_dict() if "pestana" in st.query_params else None
+changed_language = st.session_state.pop("browser_language_change", None)
 if "report_locale" not in st.session_state:
-    st.session_state["report_locale"] = requested_language if requested_language in LANGUAGES else "ES"
-elif view_link and view_link != st.session_state.get("report_locale_link") and requested_language in LANGUAGES:
+    saved_language = st.context.cookies.get(LANGUAGE_COOKIE)
+    if requested_language in LANGUAGES:
+        st.session_state["report_locale"] = requested_language
+    else:
+        st.session_state["report_locale"] = saved_language if saved_language in LANGUAGES else "ES"
+elif (
+    not changed_language
+    and view_link
+    and view_link != st.session_state.get("report_locale_link")
+    and requested_language in LANGUAGES
+):
     st.session_state["report_locale"] = requested_language
-st.session_state["report_locale_link"] = view_link
 if st.session_state.get("report_language") != language():
     st.session_state["report_language"] = language()
 st.sidebar.segmented_control(
     "Language / Idioma", LANGUAGES, required=True, key="report_language",
     label_visibility="collapsed", on_change=remember_language,
 )
+if changed_language:
+    remember_language_in_browser(changed_language)
 
 clans = st.Page(
     "app_pages/clans.py", title=t("Clanes"), url_path="clanes",
@@ -64,11 +77,15 @@ page = st.navigation({
     ],
 }, expanded=True)
 
-if language() != "ES":
+if page.url_path in {"clanes", "jugadores", "cwl", "rankings"}:
+    section = page.url_path
+    st.html(f"<style>:root {{ --section-accent: var(--{section}-accent); --section-tint: var(--{section}-tint); "
+            "--section-heading-rule: 3px; --section-heading-inset: 0.75rem; }</style>")
+
+if language() != "ES" or "lang" in st.query_params or "pestana" in st.query_params:
     if st.query_params.get("lang") != language().lower():
         st.query_params["lang"] = language().lower()
-elif "lang" in st.query_params:
-    del st.query_params["lang"]
+st.session_state["report_locale_link"] = st.query_params.to_dict() if view_link else None
 
 root = snapshot_root()
 with ExitStack() as run:

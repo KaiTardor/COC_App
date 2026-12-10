@@ -17,7 +17,7 @@ CLAN_METRICS = {"wins": "Tasa de victorias", "usage": "Uso de ataques"}
 
 
 def render_ranking(snapshot, war_type, share, *, use_link=False):
-    panel = st.expander(t("Filtros"))
+    panel = st.expander(t("Filtros"), expanded=True, type="compact")
     kind = "Jugadores"
     if war_type == "cwl":
         with panel:
@@ -68,7 +68,7 @@ def render_ranking(snapshot, war_type, share, *, use_link=False):
                     "Ayuntamiento defensor", defenders, key=f"{key}_defender", width=220,
                     format_func=lambda level: f"TH {level}",
                 )
-    with panel, st.expander(t("Filtros avanzados")):
+    with panel, st.expander(t("Filtros avanzados"), type="compact"):
         if st.session_state.get(minimum_key) != minimum:
             st.session_state[minimum_key] = minimum
         st.number_input(t("Mínimo de ataques" if is_player else "Mínimo de guerras"), min_value=MIN_RANKED_ATTACKS,
@@ -117,12 +117,12 @@ def render_ranking(snapshot, war_type, share, *, use_link=False):
         st.caption(t("{name}: {triples} de {sample} ataques fueron triples.",
                      name=first["player"], triples=number(first["triple_count"]), sample=number(first["sample"])))
     if is_player:
+        result_label = {"triples": "Triples (%)", "avg_stars": "Estrellas por ataque", "destruction": "Destrucción (%)"}[metric]
         profile_table(
-            ranking.rename(columns={
-                "position": "Posición", "player": "Jugador", "tag": "Tag", "sample": "Ataques",
-                "avg_stars": "Estrellas por ataque", "triples": "Triples (%)", "triple_count": "Triples", "destruction": "Destrucción (%)",
+            ranking[["position", "player", "tag", "sample", metric]].rename(columns={
+                "position": "Posición", "player": "Jugador", "tag": "Tag", "sample": "Ataques", metric: result_label,
             }), page="app_pages/players.py", tag_column="Tag", key="player_ranking",
-            query_params={"origen": "rankings"}, leading_columns=["Posición", "Jugador", "Ataques"],
+            query_params={"origen": "rankings"}, leading_columns=["Posición", "Jugador", "Ataques", result_label], show_tag=False,
             column_config={
                 "Posición": st.column_config.NumberColumn(width=66),
                 "Jugador": st.column_config.TextColumn(width=137),
@@ -131,12 +131,13 @@ def render_ranking(snapshot, war_type, share, *, use_link=False):
             alt="Posiciones compartidas de jugadores con su tamaño de muestra",
         )
     else:
+        result_label = "Victorias (%)" if metric == "wins" else "Uso de ataques (%)"
         profile_table(
-            ranking.rename(columns={
+            ranking[["position", "badge_url", "clan_name", "clan_tag", "sample", top_column]].rename(columns={
                 "position": "Posición", "badge_url": "Escudo", "clan_name": "Clan", "clan_tag": "Tag",
-                "sample": "Guerras en la muestra", "win_rate": "Victorias (%)", "usage": "Uso de ataques (%)",
+                "sample": "Guerras", top_column: result_label,
             }), page="app_pages/clans.py", tag_column="Tag", badge_column="Escudo", key="clan_ranking",
-            leading_columns=["Posición", "Clan", "Guerras en la muestra"],
+            leading_columns=["Posición", "Clan", result_label, "Guerras"], show_tag=False,
             alt="Posiciones compartidas de clanes observados de la división, con su tamaño de muestra",
         )
 
