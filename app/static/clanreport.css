@@ -1,8 +1,25 @@
+:root {
+  --clanes-accent: #ed8b8b;
+  --clanes-tint: #44252c;
+  --jugadores-accent: #92bde3;
+  --jugadores-tint: #28374a;
+  --cwl-accent: #f1c96e;
+  --cwl-tint: #433217;
+  --rankings-accent: #c2a8eb;
+  --rankings-tint: #342746;
+}
+
 .st-key-report_heading h1 {
   font-family: Silkscreen, monospace;
   font-size: clamp(1.35rem, 3.2vw, 2rem);
   font-weight: 400;
   line-height: 1.3;
+  color: var(--section-accent, inherit);
+}
+
+.st-key-report_heading {
+  border-inline-start: var(--section-heading-rule, 0) solid var(--section-accent, transparent);
+  padding-inline-start: var(--section-heading-inset, 0);
 }
 
 .st-key-report_shortcuts a {
@@ -43,8 +60,17 @@
 }
 
 [data-testid="stSidebarNav"] a[aria-current="page"] {
-  background-color: #3a2a20;
+  background-color: var(--section-tint, #3a2a20);
+  box-shadow: inset 3px 0 var(--section-accent, #f58a3a);
   font-weight: 550;
+}
+
+[role="tablist"] [data-testid="stTab"][aria-selected="true"] > .react-aria-SelectionIndicator {
+  background-color: var(--section-accent, #f58a3a);
+}
+
+[role="tab"][aria-selected="true"] [data-testid="stMarkdownContainer"] {
+  color: var(--section-accent, #f58a3a);
 }
 
 .st-key-report_profile h1 {
@@ -72,6 +98,61 @@
 .report-share button:focus-visible { color: #f6eee8; border-color: #f58a3a; }
 .report-share input { max-width: 100%; color: #f6eee8; background: #1d1917; }
 
+.report-favorite {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.88rem;
+}
+
+.report-favorite button,
+.report-saved button {
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  border: 1px solid #59483d;
+  border-radius: 0.45rem;
+  color: #f6eee8;
+  background: transparent;
+  font-size: 1.3rem;
+  cursor: pointer;
+}
+
+.report-favorite button[aria-pressed="true"] {
+  background: var(--section-tint, #3a2a20);
+  color: var(--section-accent, #f1c96e);
+  border-color: currentColor;
+}
+
+.report-favorite button:focus-visible,
+.report-saved :is(a, button):focus-visible {
+  outline: 2px solid var(--section-accent, #f58a3a);
+  outline-offset: -2px;
+}
+
+[data-testid="stElementContainer"]:has(> [data-testid="stHtml"] .report-saved[hidden]),
+[data-testid="stElementContainer"]:has(> [data-testid="stHtml"] .report-preference-marker) {
+  display: none;
+}
+
+.report-saved h2 { font-size: 1.15rem; margin-bottom: 0.4rem; }
+.report-saved ul { display: flex; flex-wrap: wrap; gap: 0.5rem; padding: 0; margin: 0; list-style: none; }
+.report-saved li {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border: 1px solid #59483d;
+  border-radius: 0.45rem;
+  background: #1d1917;
+}
+.report-saved a {
+  display: inline-block;
+  padding: 0.4rem 0.65rem;
+  color: #f6eee8;
+  overflow-wrap: anywhere;
+}
+.report-saved small { display: block; color: #c6b7ad; }
+.report-saved button { border: 0; }
+.report-saved p:empty, .report-favorite span:empty { display: none; }
 .report-format-bars {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(10rem, 1fr);
@@ -133,23 +214,23 @@
 
 .st-key-report_main_menu a:is([href="clanes"], [href$="/clanes"]) {
   --shortcut-art: url("app/static/clan-shield.svg");
-  --shortcut-tint: #44252c;
-  --shortcut-accent: #ed8b8b;
+  --shortcut-tint: var(--clanes-tint);
+  --shortcut-accent: var(--clanes-accent);
 }
 .st-key-report_main_menu a:is([href="jugadores"], [href$="/jugadores"]) {
   --shortcut-art: url("app/static/player-helm.svg");
-  --shortcut-tint: #28374a;
-  --shortcut-accent: #92bde3;
+  --shortcut-tint: var(--jugadores-tint);
+  --shortcut-accent: var(--jugadores-accent);
 }
 .st-key-report_main_menu a:is([href="cwl"], [href$="/cwl"]) {
   --shortcut-art: url("app/static/league-cup.svg");
-  --shortcut-tint: #433217;
-  --shortcut-accent: #f1c96e;
+  --shortcut-tint: var(--cwl-tint);
+  --shortcut-accent: var(--cwl-accent);
 }
 .st-key-report_main_menu a:is([href="rankings"], [href$="/rankings"]) {
   --shortcut-art: url("app/static/ranking-bars.svg");
-  --shortcut-tint: #342746;
-  --shortcut-accent: #c2a8eb;
+  --shortcut-tint: var(--rankings-tint);
+  --shortcut-accent: var(--rankings-accent);
 }
 
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {

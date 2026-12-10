@@ -4,6 +4,7 @@ import logging
 import re
 from datetime import datetime, timezone
 from html import escape
+from math import ceil
 from pathlib import Path
 
 import duckdb
@@ -14,9 +15,10 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from app.activation_ui import dev_activation_enabled
+from app.browser_preferences import favorite_button
 from app.i18n import formatted_number, language, number_separators, publication_date, t
 from app.queries.profiles import explorer_examples, search_entities
-from app.filter_labels import current_season, division_label, preferred_season, season_label
+from app.filter_labels import current_season, division_label, preferred_season, season_label, short_season_label
 from app.services.database import current_snapshot
 from app.visual_assets import (
     DIVISION_ICONS, NEUTRAL_SHIELD, SHIELD_DATA, TOWN_HALL_ICONS, clan_badge_image, table_badges,
@@ -137,6 +139,7 @@ def profile_heading(snapshot, kind, name, tag, *, level=None, badge_url=None):
         with st.container(width="content"):
             heading(plain_markdown(name), plain_markdown(" · ".join(details)),
                     None if kind == "clan" else ":material/person_search:")
+        favorite_button(kind, name, tag)
         st.button(t(label), icon=":material/search:", key=f"{search_key}_show",
                   on_click=set_filter, args=(search_key, True))
         share = st.empty()
@@ -255,8 +258,11 @@ def select_filter(label, options, *, key, format_func=str, default=None, width=2
     set_filter(key, value)
     # Streamlit serializes selectbox choices by display label, which changes with the locale.
     widget_key = f"{key}_widget_{language()}"
-    if st.session_state.get(widget_key) != value or widget_key not in st.session_state:
+    if widget_options and widget_key not in st.session_state:
+        index = widget_options.index(value)
+    elif widget_key in st.session_state and st.session_state[widget_key] != value:
         st.session_state[widget_key] = value
+        index = 0
 
     def remember_choice():
         set_filter(key, st.session_state[widget_key])
@@ -281,7 +287,7 @@ def season_filter(months, key, *, historical=True, preferred=None):
 
 
 def reset_profile_filters(key, suffix="reset"):
-    st.button(t("Restablecer filtros"), key=f"{key}_{suffix}", icon=":material/restart_alt:",
+    st.button(t("Restablecer filtros"), key=f"{key}_{suffix}", icon=":material/restart_alt:", type="tertiary",
               on_click=clear_profile_filters, args=(key,))
 
 
@@ -303,7 +309,7 @@ def selection_note(month, war_type, sample=None):
 def filters(months, key, *, fixed=None, collapsible=False):
     format_key = f"{key}_format"
     month_key = f"{key}_month"
-    panel = st.expander(t("Filtros")) if collapsible else st.container()
+    panel = st.expander(t("Filtros"), expanded=True, type="compact") if collapsible else st.container()
     with panel, st.container(horizontal=True, vertical_alignment="bottom"):
         month = season_filter(months, month_key)
         if fixed is None:
@@ -337,14 +343,25 @@ def chart(fig, alt, *, key, height=310):
         hoverlabel={"bgcolor": "#211a16", "bordercolor": "#78583e", "font": {"color": "#fff4ea", "size": 14}},
         separators=number_separators(),
         margin={"l": 8, "r": 8, "t": 12, "b": 8},
-        legend={"title_text": "", "orientation": "h", "y": -0.22, "itemclick": False,
-                "itemdoubleclick": False},
+        legend={"title_text": "", "orientation": "h", "x": 0, "xanchor": "left", "y": 1.02, "yanchor": "bottom",
+                "itemclick": False, "itemdoubleclick": False},
     )
     fig.update_xaxes(gridcolor="#302722", automargin=True)
     fig.update_yaxes(gridcolor="#302722", automargin=True)
     st.plotly_chart(
         fig, key=key, height=height, theme=None,
         config={"displayModeBar": False, "scrollZoom": False}, alt=t(alt),
+    )
+
+
+def season_axis(fig, values):
+    months = sorted(set(values))
+    # Keep the latest label and leave room for every visible tick on narrow plots.
+    step = max(1, ceil((len(months) - 1) / 4))
+    ticks = months[::-step][::-1]
+    fig.update_xaxes(
+        title_text=None, type="category", categoryorder="array", categoryarray=months,
+        tickmode="array", tickvals=ticks, ticktext=[short_season_label(month) for month in ticks], tickangle=0,
     )
 
 
@@ -364,11 +381,7 @@ def war_chart(frame, *, x, y, labels, kind="bar", hover_data=None):
             pattern_shape_map={"CWL": "", "Normal": "/"},
         )
     if x == "month":
-        months = sorted(data["month"].dropna().unique())
-        fig.update_xaxes(title_text=None, type="category", categoryorder="array",
-                         categoryarray=months, tickmode="array", tickvals=months,
-                         ticktext=[season_label(month).split(" · ")[0] + (" *" if month == current_season() else "")
-                                   for month in months])
+        season_axis(fig, data["month"].dropna())
     return fig
 
 
@@ -437,10 +450,22 @@ def stars_chart(attacks, key):
     chart(fig, "Distribución de estrellas en los ataques registrados", key=key)
 
 
+def paired_counts(counts, totals):
+    return [
+        "—" if pd.isna(count) and pd.isna(total) else f"{number(count)}/{number(total)}"
+        for count, total in zip(counts, totals)
+    ]
+
+
+def attacks_column():
+    return st.column_config.TextColumn(help=t("Ataques usados / disponibles. «—» indica que no hay dato."),
+                                       width=76, alignment="right")
+
+
 def badge_table_data(frame, column):
     assets = table_badges(frame[column])
     data = frame.assign(**{column: frame[column].map(assets).fillna(SHIELD_DATA)})
-    config = {column: st.column_config.ImageColumn(t(column), width=92, help=t("Escudo conservado en el catálogo de clanes."))}
+    config = {column: st.column_config.ImageColumn(t(column), width=58, help=t("Escudo conservado en el catálogo de clanes."))}
     return data, config
 
 
@@ -466,7 +491,7 @@ def public_table(frame, *, alt, column_config=None, **options):
 
 
 def profile_table(frame, *, page, tag_column, key, alt, badge_column=None, query_params=None,
-                  leading_columns=None, column_config=None):
+                  leading_columns=None, column_config=None, show_tag=True):
     tags = tuple(frame[tag_column])
     action_key = f"{key}_action"
 
@@ -474,7 +499,8 @@ def profile_table(frame, *, page, tag_column, key, alt, badge_column=None, query
         click = st.session_state[action_key]
         st.switch_page(page, query_params={"tag": tags[click.row], **(query_params or {})})
 
-    data = frame.assign(Perfil=t("Abrir"))
+    visible = frame if show_tag else frame.drop(columns=tag_column)
+    data = visible.assign(Perfil=t("Abrir"))
     column_config = dict(column_config or {})
     if badge_column:
         data, badge_config = badge_table_data(data, badge_column)
@@ -483,10 +509,10 @@ def profile_table(frame, *, page, tag_column, key, alt, badge_column=None, query
         t("Perfil"), on_click=open_profile, key=action_key, pinned=True, width=62,
     )
     identity_columns = 2 if badge_column else 1
-    leading = list(leading_columns or frame.columns[:identity_columns])
+    leading = list(leading_columns or visible.columns[:identity_columns])
     public_table(
         data, height=315 if len(data) > 8 else "auto", key=key, alt=alt,
-        column_order=[*leading, "Perfil", *[column for column in frame if column not in leading]],
+        column_order=[*leading, "Perfil", *[column for column in visible if column not in leading]],
         column_config=column_config,
     )
 

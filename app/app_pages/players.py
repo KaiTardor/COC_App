@@ -4,13 +4,13 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from app.filter_labels import season_label
+from app.filter_labels import season_label, short_season_label
 from app.i18n import t
 from app.queries.analysis import MIN_PEER_ATTACKS, peer_triples
 from app.queries.profiles import attack_breakdown, entity_profile, history_months, player_attack_history, player_defense, player_record
 from app.ui import (
-    ORANGE, WAR_TYPES, analysis_tabs, badge_table_data, chart, count_label, explorer_search, filters, heading, load, metrics,
-    number, percent,
+    ORANGE, WAR_TYPES, analysis_tabs, attacks_column, badge_table_data, chart, count_label, explorer_search,
+    filters, heading, load, metrics, number, paired_counts, percent,
     comparison_periods, format_bars, profile_heading, profile_table, public_table, ratio, reset_profile_filters,
     select_filter, selected_tag, selection_note, set_filter, snapshot_context, stars_chart, war_chart,
 )
@@ -75,14 +75,17 @@ def render_summary(history, record):
                 chart(fig, t("Evolución de {metric} con tamaño de muestra", metric=t(label).lower()),
                       key=f"player_trend_{value}", height=245)
     with st.expander(t("Muestra y uso de ataques por temporada")):
+        summary = pd.DataFrame({
+            "Temporada": trend["month"].map(short_season_label),
+            "Ataques": paired_counts(trend["used"], trend["available"]),
+            "Estrellas por ataque": trend["average"], "Triples (%)": trend["rate"],
+            "Ataques puntuados": trend["scored_attacks"],
+        })
+        if trend["war_type"].nunique() > 1:
+            summary.insert(1, "Modalidad", trend["war_type"].map(WAR_TYPES))
         public_table(
-            trend.drop(columns=["attack_stars", "triples", "period"]).assign(
-                war_type=trend["war_type"].map(WAR_TYPES), month=trend["month"].map(season_label),
-            ).rename(columns={
-                "month": "Temporada", "war_type": "Modalidad", "scored_attacks": "Ataques puntuados",
-                "used": "Usados", "available": "Disponibles", "average": "Estrellas por ataque",
-                "rate": "Triples (%)", "usage": "Uso de ataques (%)",
-            }), alt="Estrellas, triples, muestra y uso de ataques del jugador por temporada",
+            summary, column_config={"Ataques": attacks_column()},
+            alt="Estrellas, triples, muestra y uso de ataques del jugador por temporada",
         )
 
 
@@ -128,8 +131,8 @@ def render_offense(attacks, key):
     chart(fig, "Estrellas medias del jugador por ayuntamiento rival para su nivel seleccionado",
           key="player_rivals", height=max(170, 90 + 28 * len(rivals)))
     public_table(
-        rivals.drop(columns=["star_total"]).round(2).rename(columns={
-            "defender_th": "Ayuntamiento rival", "attacks": "Muestra", "triples": "Triples",
+        rivals[["defender_th", "average", "rate", "attacks"]].rename(columns={
+            "defender_th": "Ayuntamiento rival", "attacks": "Muestra",
             "average": "Estrellas por ataque", "rate": "Triples (%)",
         }), alt="Resultados y muestra por ayuntamiento defensor",
     )
@@ -173,7 +176,9 @@ def render_defense(snapshot, tag, date, war_type, record, totals):
         defenses=("recorded_defenses", "sum"), triples=("triples_conceded", "sum"),
     )
     public_table(
-        defense.assign(month=defense["month"].map(season_label)).round(2).rename(columns={
+        defense.assign(month=defense["month"].map(short_season_label)).drop(
+            columns="war_type" if war_type else [],
+        ).rename(columns={
             "month": "Temporada", "war_type": "Modalidad", "sample": "Guerras con defensa puntuada",
             "average": "Peor defensa media (estrellas)", "defenses": "Ataques recibidos", "triples": "Triples concedidos",
         }), alt="Defensa histórica del jugador y tamaño de muestra por temporada y modalidad",
@@ -223,13 +228,14 @@ def render_comparison(snapshot, tag, date, record):
     for row in benchmark:
         matched = row["matched"]
         comparison.append({
-            "Modalidad": WAR_TYPES[row["war_type"]], "Ataques del jugador": row["total"],
-            "Ataques comparables": matched, "Ataques de referencia": row["peers"],
+            "Modalidad": WAR_TYPES[row["war_type"]],
+            "Ataques comparables": f"{number(matched)}/{number(row['total'])}", "Ataques de referencia": row["peers"],
             "Triples del jugador (%)": ratio(row["own_triples"], matched, 100) if matched >= 5 else None,
             "Triples de referencia (%)": ratio(row["peer_triples"], matched, 100) if matched >= 5 else None,
         })
     public_table(
         pd.DataFrame(comparison),
+        column_config={"Ataques comparables": st.column_config.TextColumn(help=t("Ataques comparables / ataques del jugador."))},
         alt="Tasa de triples del jugador frente a una referencia ponderada por sus cruces, con muestras de ambos grupos",
     )
     st.caption(t("Las tasas reflejan solo los cruces emparejados y requieren al menos cinco ataques comparables del jugador."))
@@ -246,23 +252,20 @@ def render_history(snapshot, tag, date, war_type, record):
             clans.rename(columns={"clan_badge": "Escudo", "clan": "Clan", "clan_tag": "Tag"}),
             page="app_pages/clans.py", tag_column="Tag", key="player_clans",
             alt="Clanes históricos del jugador, número de participaciones y acceso a sus perfiles",
-            badge_column="Escudo",
+            badge_column="Escudo", show_tag=False,
         )
-    history = record[[
-        "month", "war_type", "round_number", "clan_badge", "clan", "clan_tag", "th", "attacks_available",
-        "attacks_used", "attacks_unused", "recorded_defenses",
-    ]].assign(
-        month=record["month"].astype(str).str[:7].map(season_label), war_type=record["war_type"].map(WAR_TYPES),
-    ).rename(columns={
-        "month": "Temporada", "war_type": "Modalidad", "round_number": "Ronda", "clan": "Clan", "clan_badge": "Escudo",
-        "clan_tag": "Tag del clan", "th": "TH observado", "attacks_available": "Disponibles",
-        "attacks_used": "Usados", "attacks_unused": "No usados", "recorded_defenses": "Ataques recibidos registrados",
+    history = pd.DataFrame({
+        "Escudo": record["clan_badge"], "Clan": record["clan"],
+        "Temporada": record["month"].astype("string").str[:7].map(short_season_label, na_action="ignore"),
+        "TH observado": record["th"], "Ataques": paired_counts(record["attacks_used"], record["attacks_available"]),
     })
+    if war_type is None:
+        history["Modalidad"] = record["war_type"].map(WAR_TYPES)
+    if record["round_number"].notna().any():
+        history["Ronda"] = record["round_number"]
     history, column_config = badge_table_data(history, "Escudo")
     public_table(
-        history, height=315, column_config=column_config,
-        column_order=["Escudo", "Clan", "Temporada", "Modalidad", "Ronda", "Tag del clan",
-                      "TH observado", "Disponibles", "Usados", "No usados", "Ataques recibidos registrados"],
+        history, height=315, column_config={**column_config, "Ataques": attacks_column()},
         alt="Participación por guerra, con escudo del clan, ayuntamiento y uso de ataques",
     )
     detail = st.expander(t("Ataques individuales capturados"), on_change="rerun", key="player_attack_history")
@@ -272,10 +275,13 @@ def render_history(snapshot, tag, date, war_type, record):
             if attacks.empty:
                 st.info(t("No se capturaron ataques individuales para esta selección."))
             else:
-                public_table(attacks.assign(month=attacks["month"].map(season_label), war_type=attacks["war_type"].map(WAR_TYPES)).rename(
-                    columns={"month": "Temporada", "war_type": "Modalidad", "attacker_th": "TH propio",
-                             "defender_th": "TH rival", "rival": "Rival", "stars": "Estrellas", "destruction_pct": "Destrucción (%)"}),
-                    alt="Hasta 250 ataques individuales del jugador con rival, estrellas y destrucción", height=315)
+                individual = attacks.assign(
+                    month=attacks["month"].map(short_season_label), war_type=attacks["war_type"].map(WAR_TYPES),
+                ).drop(columns="war_type" if war_type else []).rename(columns={
+                    "month": "Temporada", "war_type": "Modalidad", "attacker_th": "TH propio",
+                    "defender_th": "TH rival", "rival": "Rival", "stars": "Estrellas", "destruction_pct": "Destrucción (%)",
+                })
+                public_table(individual, alt="Hasta 250 ataques individuales del jugador con rival, estrellas y destrucción", height=315)
 
 
 snapshot = snapshot_context()

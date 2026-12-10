@@ -86,19 +86,11 @@ def history_months(snapshot, kind, tag, war_type=None):
     """, [tag, war_type, war_type]).to_pylist()]
 
 
-def clan_record(snapshot, tag, month, war_type, include_attack_detail=False):
-    attack_detail = """
-        , case when w.war_type = 'normal' and w.result is not null then
-            exists (select 1 from fct_war_attacks a
-                    where a.war_type = 'normal' and a.id_normal_war = w.id_normal_war
-                      and a.id_attacker_clan = w.id_clan)
-        end as with_attack_detail
-    """ if include_attack_detail else ""
-    return query(snapshot, f"""
+def clan_record(snapshot, tag, month, war_type):
+    return query(snapshot, """
         select w.month_start_date as month, w.war_type, w.round_number,
-               o.clan_name as opponent, o.clan_tag as opponent_tag, o.badge_url as opponent_badge,
+               o.clan_name as opponent, o.badge_url as opponent_badge,
                w.result, w.stars, w.destruction_pct, w.attacks_used, w.attacks_available
-               {attack_detail}
         from fct_war_results w
         join dim_clan c on c.id_clan = w.id_clan
         left join dim_clan o on o.id_clan = w.id_opponent_clan
@@ -112,17 +104,9 @@ def clan_players(snapshot, tag, month, war_type):
     return query(snapshot, """
         select coalesce(p.player_name, p.player_tag) as player, p.player_tag as tag,
                p.town_hall_level as observed_th,
-               count(*) as wars,
                sum(w.scored_attacks)::bigint as sample, sum(w.attack_stars)::bigint as stars,
                sum(w.attack_stars) / nullif(sum(w.scored_attacks), 0) as avg_stars,
-               100 * sum(w.triples) / nullif(sum(w.scored_attacks), 0) as triple_rate,
-               sum(w.attacks_unused)::bigint as unused,
-               count_if(w.scored_attacks > 0)::bigint as scored_wars,
-               case when count_if(w.scored_attacks > 0) >= 3
-                    then stddev_samp(w.attack_stars / nullif(w.scored_attacks, 0))
-               end as variation,
-               count(w.max_stars_conceded) as defended_wars,
-               avg(w.max_stars_conceded) as defense
+               100 * sum(w.triples) / nullif(sum(w.scored_attacks), 0) as triple_rate
         from fct_war_player_participation w
         join dim_clan c on c.id_clan = w.id_clan
         join dim_player p on p.id_player = w.id_player
