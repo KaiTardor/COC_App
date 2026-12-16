@@ -24,6 +24,8 @@ RETAIN_ARG=()
 if [ -n "${RETAIN_FRONTEND:-}" ] && [ -d "${RETAIN_FRONTEND}/versions" ]; then
   RETAIN_ARG=(--retain-frontend "$RETAIN_FRONTEND")
 fi
+REPORT="$BASE_ROOT/stage-report.json"
 "$PYTHON" -m web.dev_release --current "$BASE_ROOT/v6-$SNAPSHOT_ID" \
   "${PREVIOUS_ARG[@]}" "${RETAIN_ARG[@]}" \
-  --dist web/frontend/dist --out "$DEV_STAGE"
+  --dist web/frontend/dist --out "$DEV_STAGE" > "$REPORT"
+cat "$REPORT"

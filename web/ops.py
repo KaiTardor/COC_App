@@ -48,24 +48,67 @@ def record(environment, snapshot_id, published_at, deployment, assets, gzip_byte
     }
 
 
+def _rollback_text(target):
+    if not isinstance(target, dict) or not target:
+        return None
+    parts = []
+    if target.get("snapshot_id"):
+        parts.append(str(target["snapshot_id"]))
+    if target.get("web_deployment"):
+        parts.append(f"`{target['web_deployment']}`")
+    return " / ".join(parts) if parts else None
+
+
+def _capacity_text(capacity):
+    if not isinstance(capacity, dict) or not capacity:
+        return None
+    parts = []
+    remaining = capacity.get("remaining")
+    limit = capacity.get("limit")
+    if remaining is not None:
+        parts.append(f"remaining {remaining} of {limit}")
+    percent = capacity.get("percent")
+    if percent is not None:
+        parts.append(f"{percent}%")
+    status = capacity.get("status")
+    if status:
+        parts.append(str(status))
+    return " / ".join(parts) if parts else None
+
+
 def summary(entry):
     """GitHub Actions summary; public-safe fields only."""
     state = "Failed" if entry.get("failure") else "Succeeded"
     lines = [
-        f"## Web publication · {entry['environment']}", "",
-        f"**{state}**", "",
-        "| Field | Value |", "|---|---|",
-        f"| Snapshot | `{entry['snapshot_id']}` |",
-        f"| Snapshot published | {entry['snapshot_published_at']} |",
-        f"| Deployment | `{entry['web_deployment']}` |",
-        f"| Web published | {entry['web_published_at']} |",
-        f"| Assets | {entry['assets']:,} |",
-        f"| Estimated gzip | {entry['gzip_bytes']:,} bytes |",
-        f"| Reused assets | {entry['reused_assets']:,} |",
-        f"| Generation | {entry['generation_seconds']:.1f} s |",
-        f"| Deployment | {entry['deployment_seconds']:.1f} s |",
-        f"| Validation | {entry['validation']} |",
+        f"## Web publication · {entry.get('environment', 'unknown')}",
+        "",
+        f"**{state}**",
+        "",
+        "| Field | Value |",
+        "|---|---|",
     ]
+    rows = [
+        ("Git commit", entry.get("git_commit")),
+        ("Actions run", f"#{entry['actions_run_id']}" if entry.get("actions_run_id") else None),
+        ("Actions run URL", entry.get("actions_run_url")),
+        ("Catalog", entry.get("catalog")),
+        ("Snapshot", entry.get("snapshot_id")),
+        ("Snapshot published", entry.get("snapshot_published_at")),
+        ("Deployment", f"`{entry['web_deployment']}`" if entry.get("web_deployment") else None),
+        ("Web published", entry.get("web_published_at")),
+        ("Rollback target", _rollback_text(entry.get("rollback_target"))),
+        ("Assets", entry.get("assets")),
+        ("Estimated gzip", f"{entry['gzip_bytes']:,} bytes" if entry.get("gzip_bytes") else None),
+        ("Reused assets", entry.get("reused_assets")),
+        ("Capacity", _capacity_text(entry.get("capacity"))),
+        ("Generation", f"{entry['generation_seconds']:.1f} s" if entry.get("generation_seconds") else None),
+        ("Deployment duration", f"{entry['deployment_seconds']:.1f} s" if entry.get("deployment_seconds") else None),
+        ("Validation", entry.get("validation")),
+    ]
+    for label, value in rows:
+        if value is None or value == "":
+            continue
+        lines.append(f"| {label} | {value} |")
     if entry.get("failure"):
         lines.append(f"| Failure | {entry['failure']} |")
     return "\n".join(lines)

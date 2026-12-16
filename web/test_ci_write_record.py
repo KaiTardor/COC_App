@@ -1,0 +1,94 @@
+"""Tests for the operational record builder and summary."""
+
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from web.ci import write_record
+from web.ops import summary
+
+STAGE = {
+    "snapshot_id": "20261216T215650Z-83124ce0",
+    "published_at_utc": "2026-12-16T21:56:50.465228+00:00",
+    "paths": 11981,
+    "gzip_estimate": 320183685,
+    "data_pair": {"seconds": 79.4},
+    "retained": [
+        "20261206T175618Z-49a848df",
+        "20261216T215650Z-83124ce0",
+    ],
+    "capacity": {
+        "limit": 20000,
+        "remaining": 8019,
+        "percent": 59.9,
+        "status": "ok",
+        "warn_percent": 80,
+        "critical_percent": 90,
+    },
+}
+
+
+def stage_env(base):
+    return {
+        "BASE_ROOT": str(base),
+        "SNAPSHOT_ID": STAGE["snapshot_id"],
+        "WEB_DEPLOYMENT": "19d031e9-e415-4d5e-b459-cf5a93a8745e",
+        "VERIFY_OK": "true",
+        "ROLLBACK_VERSION": "06645edf-48ec-45cd-90f2-01afb8f846a4",
+        "GITHUB_SHA": "aff34ac826b0eef1661be974b9d3ede4d9b3ede4d9",
+        "GITHUB_RUN_ID": "49923044138",
+        "GITHUB_SERVER_URL": "https://github.com",
+        "GITHUB_REPOSITORY": "KaiTardor/COC_App",
+        "DEPLOY_START": "1766000000",
+        "DEPLOY_END": "1766000075",
+    }
+
+
+class WriteRecordTest(unittest.TestCase):
+    def test_build_entry_reads_stage_report(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / "stage-report.json").write_text(json.dumps(STAGE))
+            with mock.patch.dict(os.environ, stage_env(base)):
+                entry = write_record.build_entry()
+        self.assertEqual(entry["environment"], "dev")
+        self.assertEqual(entry["snapshot_id"], STAGE["snapshot_id"])
+        self.assertEqual(entry["web_deployment"],
+                         "19d031e9-e415-4d5e-b459-cf5a93a8745e")
+        self.assertEqual(entry["assets"], 11981)
+        self.assertEqual(entry["gzip_bytes"], 320183685)
+        self.assertEqual(entry["capacity"]["remaining"], 8019)
+        self.assertEqual(entry["git_commit"], "aff34ac826b0eef1661be974b9d3ede4d9b3ede4d9")
+        self.assertEqual(entry["actions_run_id"], "49923044138")
+        self.assertEqual(entry["actions_run_url"],
+                         "https://github.com/KaiTardor/COC_App/actions/runs/49923044138")
+        self.assertEqual(entry["rollback_target"]["snapshot_id"],
+                         "20261206T175618Z-49a848df")
+        self.assertEqual(entry["rollback_target"]["web_deployment"],
+                         "06645edf-48ec-45cd-90f2-01afb8f846a4")
+        self.assertEqual(entry["deployment_seconds"], 75)
+        text = summary(entry)
+        for expected in ("Git commit", "aff34ac", "Actions run", "#49923044138",
+                         "Catalog", "dev_coc", "Rollback target",
+                         "20261206T175618Z-49a848df", "Capacity",
+                         "remaining 8019 of 20000", "Deployment duration",
+                         "75.0 s", "Validation", "ok"):
+            self.assertIn(expected, text)
+
+    def test_build_entry_without_stage_reports_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env = stage_env(Path(directory))
+            env["VERIFY_OK"] = "false"
+            env["WEB_DEPLOYMENT"] = ""
+            with mock.patch.dict(os.environ, env):
+                entry = write_record.build_entry()
+        self.assertEqual(entry["validation"], "failed")
+        self.assertIn("stage failed", entry["failure"])
+        self.assertIn("Failed", summary(entry))
+
+
+if __name__ == "__main__":
+    unittest.main()

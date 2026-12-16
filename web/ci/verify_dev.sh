@@ -14,3 +14,4 @@ done
 curl -fsS --max-time 15 "$ORIGIN/current.json" | tee /tmp/current.json
 grep -q "\"$SNAPSHOT_ID\"" /tmp/current.json
 echo "Hosted entry and snapshot pointer verified"
+echo "VERIFY_OK=true" >> "${GITHUB_OUTPUT:-/dev/null}"

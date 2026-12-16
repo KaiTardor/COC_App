@@ -104,16 +104,48 @@ jobs:
           SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
           PREVIOUS_ID: ${{ env.PREVIOUS_ID }}
         run: bash web/ci/stage_dev.sh
+      - name: Capture rollback target
+        id: rollback
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set +e
+          npx --yes wrangler@4.173.1 versions list --config web/cloudflare/wrangler.dev.jsonc --json > "$RUNNER_TEMP/versions.json" 2>/dev/null
+          ID=$(python -c "import re,sys; t=open(sys.argv[1]).read(); m=re.findall(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', t); print(m[-1] if m else '')" "$RUNNER_TEMP/versions.json" 2>/dev/null || true)
+          echo "ROLLBACK_VERSION=$ID" >> "${GITHUB_OUTPUT:-/dev/null}"
       - name: Deploy the validated DEV stage
+        id: deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
-        run: bash web/ci/deploy_dev.sh
+        run: |
+          echo "DEPLOY_START=$(date +%s)" >> "$GITHUB_ENV"
+          bash web/ci/deploy_dev.sh
+          echo "DEPLOY_END=$(date +%s)" >> "$GITHUB_ENV"
       - name: Post-deployment verification
+        id: verify
         env:
           SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
         run: bash web/ci/verify_dev.sh
+      - name: Collect operational record
+        if: always()
+        env:
+          BASE_ROOT: ${{ env.BASE_ROOT }}
+          WEB_DEPLOYMENT: ${{ steps.deploy.outputs.web_deployment }}
+          VERIFY_OK: ${{ steps.verify.outputs.VERIFY_OK }}
+          ROLLBACK_VERSION: ${{ steps.rollback.outputs.ROLLBACK_VERSION }}
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
+          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_SERVER_URL: ${{ github.server_url }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          DEPLOY_START: ${{ env.DEPLOY_START }}
+          DEPLOY_END: ${{ env.DEPLOY_END }}
+        run: |
+          python -m web.ci.write_record
+          echo "PUBLICATION_RECORD=$BASE_ROOT/publication-record.json" >> "$GITHUB_ENV"
       - name: Publish operational summary
         if: always()
         run: python -m web.ci.summarize >> "$GITHUB_STEP_SUMMARY"
