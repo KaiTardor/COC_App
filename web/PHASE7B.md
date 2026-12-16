@@ -98,6 +98,8 @@ Verified through local packages, guards and tests (not through Actions):
 | Concurrent publications | Designed with an Actions concurrency group; not exercised in Actions. |
 | Operational record | `web/ci/write_record.py` builds the record from the stage report and deployment/verification outputs; `web/test_ci_write_record.py` covers the happy path and the no-stage failure path. |
 
+The protected failure trial [49934534347](https://github.com/KaiTardor/COC_App/actions/runs/49934534347) was dispatched with the deliberately nonexistent DEV snapshot `20991231T235959Z-00000000`. The expected outcome is a failed Gold download, skipped staging and deployment, and a failure summary. The run is awaiting environment review; the recovery and live rollback trials have no result yet.
+
 Skipping an already published snapshot in the workflow is still a planned improvement.
 
 ## 7. Deployment transition reliability
@@ -107,6 +109,8 @@ Previously observed: immediately after the Phase 6A correction deployment, three
 Supported conclusion: a short post-deployment availability/propagation window, not a transport error or a permanently missing asset. Not proven: whether the edge served the old HTML/new asset mismatch or an incomplete asset set. Edge logs were unavailable. `verify_dev.sh` now polls the entry asset for up to two minutes; this mitigates but does not prove the cause is fixed. No new rollout-during-traffic experiment was run in this phase.
 
 The deployment log for Phase 6B version `06645edf-48ec-45cd-90f2-01afb8f846a4` lists the Phase 6B entry bundle, stylesheet, lazy chunks, and font assets. All ten are still served byte-for-byte, and both snapshot manifests and their content-addressed global data were verified. This is asset-level evidence for existing tabs. The version-override request could not establish which version responded, and a tab from before run `49923044138` was not observed live across that deployment.
+
+A Chromium replay supplied the retained snapshot's pointer only for the first request. The tab loaded the December 6 snapshot, lazy-loaded Rankings while still pinned to it, then switched to the live December 16 snapshot using **Check for updates**. All bundle and snapshot data requests went to hosted DEV; the replay had no asset or data HTTP errors.
 
 ## 8. Capacity and operational metrics
 
