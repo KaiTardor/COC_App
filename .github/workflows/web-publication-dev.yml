@@ -13,6 +13,12 @@ on:
       source:
         description: '"latest" or a pinned snapshot ID'
         default: latest
+  # TEMPORARY: first controlled DEV trial only. Remove after validation.
+  push:
+    branches:
+      - experiment/web-serving-poc
+    paths:
+      - '.github/workflows/web-publication-dev.yml'
 
 permissions:
   contents: read
@@ -41,7 +47,7 @@ jobs:
           cache-dependency-path: web/frontend/package-lock.json
       - name: Explicit environment guard
         env:
-          TARGET: ${{ inputs.environment }}
+          TARGET: ${{ inputs.environment || 'dev' }}
         run: |
           python -m web.ops check-env "$TARGET" \
             --catalog dev_coc --worker clanreport-web-dev
@@ -70,7 +76,10 @@ jobs:
           DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
           SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
           PREVIOUS_ID: ${{ steps.snapshot.outputs.previous }}
+          PINNED_PREVIOUS_ID: "20261206T175618Z-49a848df"
         run: |
+          if [ -z "${PREVIOUS_ID}" ]; then PREVIOUS_ID="${PINNED_PREVIOUS_ID}"; echo "PREVIOUS_ID=${PREVIOUS_ID}" >> "$GITHUB_ENV"; fi
+          export PREVIOUS_ID
           python - <<'PY'
           import os
           from databricks.sdk import WorkspaceClient
@@ -93,7 +102,7 @@ jobs:
       - name: Publish data and stage the complete DEV release
         env:
           SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
-          PREVIOUS_ID: ${{ steps.snapshot.outputs.previous }}
+          PREVIOUS_ID: ${{ env.PREVIOUS_ID }}
         run: bash web/ci/stage_dev.sh
       - name: Deploy the validated DEV stage
         env:
