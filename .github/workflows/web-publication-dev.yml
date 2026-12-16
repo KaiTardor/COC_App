@@ -63,7 +63,7 @@ jobs:
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
           DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
           CLAN_SNAPSHOT_ROOT: data/snapshots-dev
-        run: python web/ci/resolve_snapshot.py --catalog dev_coc --root data/snapshots-dev
+        run: python -m web.ci.resolve_snapshot --catalog dev_coc --root data/snapshots-dev
       - name: Prepare directories
         run: |
           echo "BASE_ROOT=$RUNNER_TEMP/web-base" >> "$GITHUB_ENV"
@@ -116,4 +116,4 @@ jobs:
         run: bash web/ci/verify_dev.sh
       - name: Publish operational summary
         if: always()
-        run: python web/ci/summarize.py >> "$GITHUB_STEP_SUMMARY"
+        run: python -m web.ci.summarize >> "$GITHUB_STEP_SUMMARY"
