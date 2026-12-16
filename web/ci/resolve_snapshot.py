@@ -13,15 +13,21 @@ if str(ROOT) not in sys.path:
 from databricks.sdk import WorkspaceClient
 
 from serving.sync_snapshot import remote_publication
+from web.ops import SNAPSHOT
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--catalog", default="dev_coc")
+    parser.add_argument("--source", default="latest", help="latest or a pinned snapshot ID")
     parser.add_argument("--root", type=Path, default=Path(os.environ.get("CLAN_SNAPSHOT_ROOT", "data/snapshots-dev")))
     args = parser.parse_args()
-    client = WorkspaceClient()
-    identifier, published_at = remote_publication(client, args.catalog)
+    if args.source == "latest":
+        identifier, published_at = remote_publication(WorkspaceClient(), args.catalog)
+    elif SNAPSHOT.fullmatch(args.source):
+        identifier, published_at = args.source, ""
+    else:
+        parser.error("--source must be latest or a valid snapshot ID")
     local = sorted((path.name for path in args.root.iterdir() if path.is_dir() and not path.name.startswith(".")),
                    reverse=True) if args.root.is_dir() else []
     previous = next((name for name in local if name != identifier), "")

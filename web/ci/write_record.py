@@ -8,6 +8,7 @@ deployment/verification outputs, then writes a JSON record that
 import json
 import os
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -43,11 +44,13 @@ def build_entry():
     if start and end:
         deployment_seconds = max(0, int(end) - int(start))
     else:
-        deployment_seconds = 0.0
+        deployment_seconds = None
+
+    failed = env("FAILED_STEP")
+    if not failed and (not stage or not deployment or not verify_ok or not env("ROLLBACK_VERSION")):
+        failed = "Publication evidence incomplete"
 
     if stage is not None:
-        data_pair = stage.get("data_pair") or {}
-        generation_seconds = float(data_pair.get("seconds") or 0)
         entry = record(
             environment="dev",
             snapshot_id=snapshot_id,
@@ -56,10 +59,10 @@ def build_entry():
             assets=stage.get("paths", 0),
             gzip_bytes=stage.get("gzip_estimate", 0),
             reused=stage.get("reused_assets"),
-            generation_seconds=generation_seconds,
+            generation_seconds=None,
             deployment_seconds=deployment_seconds,
-            validation="ok" if verify_ok else "failed",
-            failed=None if verify_ok else "post-deployment verification failed",
+            validation="Staged release and hosted checks passed" if verify_ok else "Hosted checks did not pass",
+            failed=failed or None,
         )
     else:
         entry = {
@@ -68,13 +71,13 @@ def build_entry():
             "snapshot_published_at": None,
             "web_deployment": deployment or None,
             "web_published_at": None,
-            "assets": 0,
-            "gzip_bytes": 0,
+            "assets": None,
+            "gzip_bytes": None,
             "reused_assets": None,
             "generation_seconds": 0.0,
             "deployment_seconds": deployment_seconds,
             "validation": "failed",
-            "failure": "stage failed",
+            "failure": failed,
         }
 
     entry["catalog"] = env("CATALOG", "dev_coc")
@@ -86,23 +89,16 @@ def build_entry():
     entry["actions_run_url"] = (
         f"{server}/{repo}/actions/runs/{run_id}" if run_id else None
     )
-    entry["capacity"] = stage.get("capacity") if stage else None
-    retained = (stage or {}).get("retained") or []
-    previous = [item for item in retained if item != snapshot_id]
+    entry["capacity"] = (stage or {}).get("capacity")
+    entry["raw_bytes"] = (stage or {}).get("raw")
+    entry["retained_snapshots"] = (stage or {}).get("retained", [])
     entry["rollback_target"] = {
-        "snapshot_id": previous[0] if previous else None,
+        "snapshot_id": env("ROLLBACK_SNAPSHOT") or None,
         "web_deployment": env("ROLLBACK_VERSION") or None,
     }
-    if not verify_ok and "failure" not in entry:
-        entry["failure"] = "post-deployment verification failed"
-    if start and end:
-        from datetime import datetime, timezone
-        try:
-            entry["web_published_at"] = datetime.fromtimestamp(
-                int(end), timezone.utc
-            ).isoformat()
-        except (ValueError, OSError, OverflowError):
-            pass
+    entry["web_published_at"] = (
+        datetime.fromtimestamp(int(end), timezone.utc).isoformat() if deployment and end else None
+    )
     return entry
 
 
@@ -112,7 +108,7 @@ def main():
     path = Path(env("RECORD_PATH", str(base / "publication-record.json")))
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(entry, indent=2) + "\n", encoding="utf-8")
-    print(path)
+    print(json.dumps(entry))
 
 
 if __name__ == "__main__":

@@ -15,6 +15,7 @@ STAGE = {
     "published_at_utc": "2026-12-16T21:56:50.465228+00:00",
     "paths": 11981,
     "gzip_estimate": 320183685,
+    "raw": 1249513441,
     "data_pair": {"seconds": 79.4},
     "retained": [
         "20261206T175618Z-49a848df",
@@ -38,6 +39,7 @@ def stage_env(base):
         "WEB_DEPLOYMENT": "19d031e9-e415-4d5e-b459-cf5a93a8745e",
         "VERIFY_OK": "true",
         "ROLLBACK_VERSION": "06645edf-48ec-45cd-90f2-01afb8f846a4",
+        "ROLLBACK_SNAPSHOT": STAGE["snapshot_id"],
         "GITHUB_SHA": "aff34ac826b0eef1661be974b9d3ede4d9b3ede4d9",
         "GITHUB_RUN_ID": "49923044138",
         "GITHUB_SERVER_URL": "https://github.com",
@@ -66,7 +68,7 @@ class WriteRecordTest(unittest.TestCase):
         self.assertEqual(entry["actions_run_url"],
                          "https://github.com/KaiTardor/COC_App/actions/runs/49923044138")
         self.assertEqual(entry["rollback_target"]["snapshot_id"],
-                         "20261206T175618Z-49a848df")
+                         STAGE["snapshot_id"])
         self.assertEqual(entry["rollback_target"]["web_deployment"],
                          "06645edf-48ec-45cd-90f2-01afb8f846a4")
         self.assertEqual(entry["deployment_seconds"], 75)
@@ -75,7 +77,8 @@ class WriteRecordTest(unittest.TestCase):
                          "Catalog", "dev_coc", "Rollback target",
                          "20261206T175618Z-49a848df", "Capacity",
                          "remaining 8019 of 20000", "Deployment duration",
-                         "75.0 s", "Validation", "ok"):
+                         "75.0 s", "Validation", "hosted checks passed",
+                         "1,249,513,441 bytes"):
             self.assertIn(expected, text)
 
     def test_build_entry_without_stage_reports_failure(self):
@@ -83,10 +86,11 @@ class WriteRecordTest(unittest.TestCase):
             env = stage_env(Path(directory))
             env["VERIFY_OK"] = "false"
             env["WEB_DEPLOYMENT"] = ""
+            env["FAILED_STEP"] = "Gold snapshot download or validation failed"
             with mock.patch.dict(os.environ, env):
                 entry = write_record.build_entry()
         self.assertEqual(entry["validation"], "failed")
-        self.assertIn("stage failed", entry["failure"])
+        self.assertEqual(entry["failure"], env["FAILED_STEP"])
         self.assertIn("Failed", summary(entry))
 
 

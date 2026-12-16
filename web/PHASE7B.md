@@ -6,8 +6,8 @@ Branch: `experiment/web-serving-poc`. No PRO deployment or workflow was enabled.
 
 - **Done:** the web implementation was promoted from `experiments/web_serving/` to `web/`; Python tests, frontend build and deployment-script paths were revalidated.
 - **Done:** the isolated DEV workflow `.github/workflows/web-publication-dev.yml` executed run `49923044138` (commit `aff34ac`): stage (11,981 paths, capacity 59.9%), deployment version `19d031e9-e415-4d5e-b459-cf5a93a8745e`, hosted verification of snapshot `20261216T215650Z-83124ce0`, and both the current and previous snapshots served.
-- **Fixed in this commit:** operational record generation. The summary of run `49923044138` reported "No operational record was produced" because no step had written the record; `web/ci/stage_dev.sh` now captures the stage report, `web/ci/verify_dev.sh` exports `VERIFY_OK`, the workflow adds a rollback-target capture, deployment timing and a "Collect operational record" step, and `web/ci/write_record.py` plus the extended `web.ops.summary` render the record. The record is confirmed by the run triggered by the record-fix push.
-- **Blocked:** the DEV `export_gold` task was not added. The exact configuration gap is documented below; it requires a `Default` environment that only the PRO job has, plus verification of a Git-sourced notebook.
+- **Record generated in Actions:** run `49923044138` had no record-writing step. Run `49930659642` wrote the JSON record and ran the summary step. The workflow now logs the rendered summary as well, captures the active Cloudflare version with its live pointer, and includes raw size.
+- **Repeat-publish trial did not pass byte-level idempotence:** the same snapshot ID produced a different manifest hash on the second publication.
 - No claim in this report treats a local deployment as GitHub Actions evidence.
 
 ## 1. Final repository structure
@@ -53,23 +53,7 @@ Revalidation after the move:
 
 ## 3. DEV Databricks job configuration
 
-Inspected read-only with the Databricks SDK:
-
-| | DEV `COC_DEV_DBT` | PRO `COC_PRO_DBT` |
-|---|---|---|
-| Job ID | `218839262579664` | `877081649475150` |
-| Git source | `COC_Medallion`, branch `develop` | `COC_Medallion`, branch `main` |
-| Tasks | `dbt_build` | `dbt_build`, then `export_gold` |
-| Environments | `dbt-default` | `Default`, `dbt-default` |
-| `export_gold` | absent | notebook `notebooks/export_gold` (GIT source), `base_parameters.catalog=pro_coc`, `environment_key=Default`, `depends_on=dbt_build`, `run_if=ALL_SUCCESS` |
-
-**Required DEV change (not applied):**
-
-1. Add a `Default` serverless environment to `COC_DEV_DBT`, cloned from the PRO job's `Default` specification (dependency list included), because the DEV job currently defines only `dbt-default`.
-2. Add task `export_gold` with `depends_on: dbt_build`, `run_if: ALL_SUCCESS`, Git notebook `notebooks/export_gold`, `environment_key: Default`, and `base_parameters: {catalog: dev_coc}`.
-3. Keep the DEV Git branch `develop` and do not alter the PRO task.
-
-**Exact blocker:** the `export_gold` notebook is Git-sourced, so `/notebooks/export_gold` does not exist in the workspace and I could not inspect its code or verify that `dev_coc` writes exclusively to DEV serving Volumes. Adding the `Default` environment is also a broader change than adding one task and could affect the live DEV DBT job. I have read access to the jobs but have not exercised job-write permission. Modifying this job without being able to read the notebook would be unsafe; no job was changed.
+DEV job `218839262579664` gained the `Default` serverless environment (v6) and the existing Git notebook `notebooks/export_gold` as `export_gold`, dependent on `dbt_build`, with `catalog=dev_coc`. DEV run `302753457933084` succeeded and published snapshot `20261216T215650Z-83124ce0` (13 tables, 4,897,849 rows).
 
 ## 4. GitHub Actions workflows
 
@@ -78,7 +62,7 @@ Two workflow files exist:
 - `web/ci/web-publication.yml` is the **manual-dispatch template** kept for reference; a six-hour reconciliation cron is commented as future work. It defines `concurrency: web-publication-dev`, an explicit environment guard, and DEV-only catalog/Worker names.
 - `.github/workflows/web-publication-dev.yml` is the **active DEV workflow**. It triggers on `workflow_dispatch` (explicit target `dev`) only. The temporary push trigger was removed after the first controlled trial; `workflow_dispatch` stays.
 
-The DEV workflow runs only on the experiment branch, uses the `cloudflare-dev` environment, and keeps the rollback target: it captures the newest existing Worker version before deploying, times the deployment, verifies the hosted entry asset and snapshot pointer, then collects the operational record from the stage report plus deployment/verification outputs and prints it into `$GITHUB_STEP_SUMMARY`.
+The DEV workflow runs only on the experiment branch and uses the `cloudflare-dev` environment. It captures the actively serving Worker version and its snapshot pointer, times the deployment, compares the hosted entry and pointer with the stage, and verifies both manifests and their global data blobs. The record combines the stage report with deployment and verification results and is rendered in `$GITHUB_STEP_SUMMARY`.
 
 Supporting scripts (`resolve_snapshot.py`, `stage_dev.sh`, `deploy_dev.sh`, `verify_dev.sh`, `summarize.py`, `write_record.py`) pass syntax checks, import as modules (`python -m web.ci.*`), and the environment guard is unit-tested.
 
@@ -88,10 +72,16 @@ Run `49923044138` (https://github.com/KaiTardor/COC_App/actions/runs/49923044138
 
 - Total duration: 12 m 27 s; publish job: 9 m 32 s.
 - Steps executed and succeeded: checkout, Python/Node setup, explicit environment guard, install, frontend build, snapshot resolution, directory preparation, snapshot download, staging, deployment, post-deployment verification, summary.
-- Stage: 11,981 paths (59.9% of the 20,000 limit; 8,019 remaining), raw 1,249,513,441 B, gzip estimate 320,183,685 B, largest `assets/Chart-BZQZfVWd.js` (545,821 B), retained snapshots `20261206T175618Z-49a848df` and `20261216T215650Z-83124ce0`.
+- Stage: 11,981 paths (59.9% of the 20,000 limit; 8,019 remaining), raw 1,249,513,353 B, gzip estimate 320,183,729 B, largest `assets/Chart-BZQZfVWd.js` (545,821 B), retained snapshots `20261206T175618Z-49a848df` and `20261216T215650Z-83124ce0`.
 - Deployment version: `19d031e9-e415-4d5e-b459-cf5a93a8745e` (message "Automated DEV publication 20261216T215650Z-83124ce0"). Rollback target version: `06645edf-48ec-45cd-90f2-01afb8f846a4`.
 - Hosted verification: `current.json` serves snapshot `20261216T215650Z-83124ce0`; `versions/<current>.json` and `versions/<previous>.json` return 200; the entry asset returns 200.
-- The run's GitHub summary reported "No operational record was produced": no step had written the record (root cause: the workflow never created it). This is fixed in this commit; the next run (triggered by the record-fix push) must show the record.
+- The run's GitHub summary reported "No operational record was produced": no step wrote the record or set `PUBLICATION_RECORD`.
+
+[Run `49930659642`](https://github.com/KaiTardor/COC_App/actions/runs/49930659642), commit `3a19032`, repeated the same Gold snapshot:
+
+- The runner wrote `publication-record.json` and the summary step succeeded. The job log did not contain the rendered Markdown.
+- Cloudflare version `77fc965b-2845-4b79-b8a2-ded49b6ee8dd` was confirmed at 100%. The deployment command took 12 s. The stage contained 11,981 paths, 1,249,513,371 raw bytes and 320,183,556 estimated gzip bytes, with room for 8,019 more paths.
+- The pre-run Worker version `19d031e9-e415-4d5e-b459-cf5a93a8745e` was serving the same December 16 snapshot. A subsequent workflow correction records this pair separately from the retained December 6 snapshot.
 
 ## 6. Idempotence and failure recovery
 
@@ -99,7 +89,7 @@ Verified through local packages, guards and tests (not through Actions):
 
 | Scenario | Result |
 |---|---|
-| Repeated snapshot | Content-addressed blobs are reused; a stage with the same manifest produces the same hashes. |
+| Repeated snapshot in Actions | Same snapshot ID and both manifests remained available. The active manifest changed from `2eb957317bda17b2f873cf3c968ed925c641864b4769be72788f9d4ff5e52de8` to `d0ea06fd66f860fd1466f48dd3a78f829d37492884ddd92ea107590e47694d31`; Wrangler uploaded 197 files and reused 11,782. Byte-level idempotence did not pass. |
 | Invalid manifest / hash | `dev_release` rejects missing references, wrong content addresses and malformed manifests. |
 | Wrong catalog/Worker | `ops check-env dev --catalog pro_coc --worker clanreport-web-dev` fails; unit-tested. |
 | Capacity limit | Boundary behavior covered by `test_dev_release`; hard failure above the configured limit. |
@@ -116,7 +106,7 @@ Previously observed: immediately after the Phase 6A correction deployment, three
 
 Supported conclusion: a short post-deployment availability/propagation window, not a transport error or a permanently missing asset. Not proven: whether the edge served the old HTML/new asset mismatch or an incomplete asset set. Edge logs were unavailable. `verify_dev.sh` now polls the entry asset for up to two minutes; this mitigates but does not prove the cause is fixed. No new rollout-during-traffic experiment was run in this phase.
 
-Frontend compatibility for browser sessions opened before the deployment: the previous version's `index.html` (fetched with a version-override request for version `06645edf-...`) is byte-identical to the current `index.html`, so sessions that loaded the previous HTML request the same asset URLs; all of them (`index-*.js`, `index-*.css`, chunk JS files) return 200.
+The deployment log for Phase 6B version `06645edf-48ec-45cd-90f2-01afb8f846a4` lists the Phase 6B entry bundle, stylesheet, lazy chunks, and font assets. All ten are still served byte-for-byte, and both snapshot manifests and their content-addressed global data were verified. This is asset-level evidence for existing tabs. The version-override request could not establish which version responded, and a tab from before run `49923044138` was not observed live across that deployment.
 
 ## 8. Capacity and operational metrics
 
@@ -126,14 +116,12 @@ Frontend compatibility for browser sessions opened before the deployment: the pr
 | Pinned PRO pair | 15,782 | 78.91% | 4,218 |
 | Newer PRO pair | 15,935 | 79.67% | 4,065 |
 
-The promotion itself changes no data assets. GitHub Actions runtime, snapshot download volume and deployment duration are recorded in the operational record for each run.
+The Actions run records total and job runtime; the operational record includes the deployment command duration and staged package size.
 
 ## 9. Remaining blockers and recommendation
 
-1. The DEV `export_gold` needs a `Default` environment and an approved live job update; the notebook must be reviewed first.
-2. The operational record for run `49923044138` was missing; the record generation is fixed in this commit and must be confirmed by the next run.
-3. Rollout 404 cause not conclusively identified.
-4. PRO capacity is near the 80% guardrail.
-5. Final manual acceptance is pending.
+1. Establish why the same pinned snapshot produced different public manifest bytes.
+2. Complete the protected DEV failure-recovery and rollback trials.
+3. Rollout 404 cause remains unconfirmed.
 
-**No-go for PRO deployment.** Continue with DEV automation only after the manual configuration above. The repository promotion is complete, and the DEV publication lifecycle (stage, deploy, hosted verification and operational record) is implemented and pending confirmation in the next controlled run.
+**No-go for PRO deployment.** DEV publication stays manual while the lifecycle trials are open.

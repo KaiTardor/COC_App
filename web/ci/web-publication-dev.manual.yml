@@ -51,13 +51,14 @@ jobs:
           npm ci --prefix web/frontend
       - name: Build frontend
         run: npm run build --prefix web/frontend
-      - name: Resolve the newest valid DEV snapshot
+      - name: Resolve the requested DEV snapshot
         id: snapshot
         env:
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
           DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
           CLAN_SNAPSHOT_ROOT: data/snapshots-dev
-        run: python -m web.ci.resolve_snapshot --catalog dev_coc --root data/snapshots-dev
+          SOURCE: ${{ inputs.source }}
+        run: python -m web.ci.resolve_snapshot --catalog dev_coc --root data/snapshots-dev --source "$SOURCE"
       - name: Prepare directories
         run: |
           echo "BASE_ROOT=$RUNNER_TEMP/web-base" >> "$GITHUB_ENV"
@@ -65,6 +66,7 @@ jobs:
           echo "DEV_STAGE=$RUNNER_TEMP/dev-stage" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/web-base" "$RUNNER_TEMP/retain-frontend" data/snapshots-dev
       - name: Download validated DEV snapshot(s)
+        id: download
         env:
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
           DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
@@ -72,8 +74,9 @@ jobs:
           PREVIOUS_ID: ${{ steps.snapshot.outputs.previous }}
           PINNED_PREVIOUS_ID: "20261206T175618Z-49a848df"
         run: |
-          if [ -z "${PREVIOUS_ID}" ]; then PREVIOUS_ID="${PINNED_PREVIOUS_ID}"; echo "PREVIOUS_ID=${PREVIOUS_ID}" >> "$GITHUB_ENV"; fi
+          PREVIOUS_ID="${PREVIOUS_ID:-$PINNED_PREVIOUS_ID}"
           export PREVIOUS_ID
+          echo "PREVIOUS_ID=$PREVIOUS_ID" >> "$GITHUB_ENV"
           python - <<'PY'
           import os
           from databricks.sdk import WorkspaceClient
@@ -94,6 +97,7 @@ jobs:
               print('downloaded', name)
           PY
       - name: Publish data and stage the complete DEV release
+        id: stage
         env:
           SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
           PREVIOUS_ID: ${{ env.PREVIOUS_ID }}
@@ -104,20 +108,33 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          set +e
-          npx --yes wrangler@4.173.1 versions list --config web/cloudflare/wrangler.dev.jsonc --json > "$RUNNER_TEMP/versions.json" 2>/dev/null
-          ID=$(python -c "import re,sys; t=open(sys.argv[1]).read(); m=re.findall(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', t); print(m[-1] if m else '')" "$RUNNER_TEMP/versions.json" 2>/dev/null || true)
-          echo "ROLLBACK_VERSION=$ID" >> "${GITHUB_OUTPUT:-/dev/null}"
+          export WRANGLER_SEND_METRICS=false WRANGLER_HIDE_BANNER=true
+          npx --yes wrangler@4.173.1 deployments status --config web/cloudflare/wrangler.dev.jsonc --json > "$RUNNER_TEMP/deployment-before.json"
+          curl -fsS --max-time 20 https://clanreport-web-dev.clanreport.workers.dev/current.json > "$RUNNER_TEMP/pointer-before.json"
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          from uuid import UUID
+          from web.ops import SNAPSHOT
+
+          base = Path(os.environ["RUNNER_TEMP"])
+          versions = json.loads((base / "deployment-before.json").read_bytes())["versions"]
+          if len(versions) != 1 or versions[0]["percentage"] != 100:
+              raise ValueError("DEV rollback requires a single active Worker version")
+          version = UUID(versions[0]["version_id"])
+          snapshot = json.loads((base / "pointer-before.json").read_bytes())["snapshot_id"]
+          if not SNAPSHOT.fullmatch(snapshot):
+              raise ValueError("Invalid live DEV snapshot ID")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print(f"version={version}\nsnapshot={snapshot}", file=out)
+          PY
       - name: Deploy the validated DEV stage
         id: deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
-        run: |
-          echo "DEPLOY_START=$(date +%s)" >> "$GITHUB_ENV"
-          bash web/ci/deploy_dev.sh
-          echo "DEPLOY_END=$(date +%s)" >> "$GITHUB_ENV"
+        run: bash web/ci/deploy_dev.sh
       - name: Post-deployment verification
         id: verify
         env:
@@ -126,20 +143,16 @@ jobs:
       - name: Collect operational record
         if: always()
         env:
-          BASE_ROOT: ${{ env.BASE_ROOT }}
           WEB_DEPLOYMENT: ${{ steps.deploy.outputs.web_deployment }}
           VERIFY_OK: ${{ steps.verify.outputs.VERIFY_OK }}
-          ROLLBACK_VERSION: ${{ steps.rollback.outputs.ROLLBACK_VERSION }}
+          ROLLBACK_VERSION: ${{ steps.rollback.outputs.version }}
+          ROLLBACK_SNAPSHOT: ${{ steps.rollback.outputs.snapshot }}
           SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
-          GITHUB_SHA: ${{ github.sha }}
-          GITHUB_RUN_ID: ${{ github.run_id }}
-          GITHUB_SERVER_URL: ${{ github.server_url }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          DEPLOY_START: ${{ env.DEPLOY_START }}
-          DEPLOY_END: ${{ env.DEPLOY_END }}
+          FAILED_STEP: ${{ steps.snapshot.outcome == 'failure' && 'Snapshot resolution failed' || steps.download.outcome == 'failure' && 'Gold snapshot download or validation failed' || steps.stage.outcome == 'failure' && 'Release staging failed' || steps.rollback.outcome == 'failure' && 'Rollback target capture failed' || steps.deploy.outcome == 'failure' && 'Deployment failed' || steps.verify.outcome == 'failure' && 'Hosted verification failed' || job.status != 'success' && 'Publication did not complete' || '' }}
         run: |
+          export RECORD_PATH="$RUNNER_TEMP/publication-record.json"
           python -m web.ci.write_record
-          echo "PUBLICATION_RECORD=$BASE_ROOT/publication-record.json" >> "$GITHUB_ENV"
+          echo "PUBLICATION_RECORD=$RECORD_PATH" >> "$GITHUB_ENV"
       - name: Publish operational summary
         if: always()
-        run: python -m web.ci.summarize >> "$GITHUB_STEP_SUMMARY"
+        run: python -m web.ci.summarize | tee -a "$GITHUB_STEP_SUMMARY"

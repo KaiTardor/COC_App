@@ -97,12 +97,14 @@ def summary(entry):
         ("Deployment", f"`{entry['web_deployment']}`" if entry.get("web_deployment") else None),
         ("Web published", entry.get("web_published_at")),
         ("Rollback target", _rollback_text(entry.get("rollback_target"))),
+        ("Retained snapshots", ", ".join(entry.get("retained_snapshots", []))),
         ("Assets", entry.get("assets")),
+        ("Raw size", f"{entry['raw_bytes']:,} bytes" if entry.get("raw_bytes") is not None else None),
         ("Estimated gzip", f"{entry['gzip_bytes']:,} bytes" if entry.get("gzip_bytes") else None),
         ("Reused assets", entry.get("reused_assets")),
         ("Capacity", _capacity_text(entry.get("capacity"))),
         ("Generation", f"{entry['generation_seconds']:.1f} s" if entry.get("generation_seconds") else None),
-        ("Deployment duration", f"{entry['deployment_seconds']:.1f} s" if entry.get("deployment_seconds") else None),
+        ("Deployment duration", f"{entry['deployment_seconds']:.1f} s" if entry.get("deployment_seconds") is not None else None),
         ("Validation", entry.get("validation")),
     ]
     for label, value in rows:

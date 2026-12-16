@@ -1,17 +1,25 @@
 #!/usr/bin/env bash
-# Wait until the deployed entry asset is served, then verify the pointer.
+# Verify the deployed pointer, retained manifests, and representative data.
 set -euo pipefail
 : "${DEV_STAGE:?}" "${SNAPSHOT_ID:?}"
 ORIGIN=https://clanreport-web-dev.clanreport.workers.dev
 ENTRY=$(sed -n 's/.*src="\(\/assets\/index-[^"]*\.js\)".*/\1/p' "$DEV_STAGE/index.html")
 [ -n "$ENTRY" ] || { echo "No entry asset"; exit 1; }
 for attempt in $(seq 1 12); do
-  code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 "$ORIGIN$ENTRY")
-  [ "$code" = 200 ] && break
-  echo "Entry $ENTRY returned $code (attempt $attempt)"; sleep 10
+  if curl -fsS --max-time 15 "$ORIGIN$ENTRY" | cmp -s "$DEV_STAGE$ENTRY" - &&
+     curl -fsS --max-time 15 "$ORIGIN/current.json" | cmp -s "$DEV_STAGE/current.json" -; then
+    ready=true
+    break
+  fi
+  echo "Waiting for hosted DEV release (attempt $attempt)"
+  sleep 10
 done
-[ "$code" = 200 ] || { echo "Entry asset never became available"; exit 1; }
-curl -fsS --max-time 15 "$ORIGIN/current.json" | tee /tmp/current.json
-grep -q "\"$SNAPSHOT_ID\"" /tmp/current.json
-echo "Hosted entry and snapshot pointer verified"
+[ "${ready:-}" = true ] || { echo "Hosted DEV release did not match the stage"; exit 1; }
+for manifest in "$DEV_STAGE"/versions/*.json; do
+  curl -fsS --max-time 15 "$ORIGIN/versions/${manifest##*/}" | cmp "$manifest" -
+  global=$(python -c 'import json, sys; print(json.load(open(sys.argv[1]))["global"])' "$manifest")
+  curl -fsS --max-time 15 "$ORIGIN/blobs/$global.json" | cmp "$DEV_STAGE/blobs/$global.json" -
+  echo "Verified hosted manifest and global blob: ${manifest##*/}"
+done
+echo "Hosted entry and snapshot pointer verified: $SNAPSHOT_ID"
 echo "VERIFY_OK=true" >> "${GITHUB_OUTPUT:-/dev/null}"
