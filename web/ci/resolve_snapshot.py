@@ -1,0 +1,34 @@
+"""Resolve the newest Gold snapshot and the locally retained predecessor."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+
+from databricks.sdk import WorkspaceClient
+
+from serving.sync_snapshot import remote_publication
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--catalog", default="dev_coc")
+    parser.add_argument("--root", type=Path, default=Path(os.environ.get("CLAN_SNAPSHOT_ROOT", "data/snapshots-dev")))
+    args = parser.parse_args()
+    client = WorkspaceClient()
+    identifier, published_at = remote_publication(client, args.catalog)
+    local = sorted((path.name for path in args.root.iterdir() if path.is_dir() and not path.name.startswith(".")),
+                   reverse=True) if args.root.is_dir() else []
+    previous = next((name for name in local if name != identifier), "")
+    github = Path(os.environ["GITHUB_OUTPUT"]) if "GITHUB_OUTPUT" in os.environ else None
+    values = {"id": identifier, "published_at": published_at, "previous": previous}
+    if github:
+        with github.open("a", encoding="utf-8") as stream:
+            for key, value in values.items():
+                stream.write(f"{key}={value}\n")
+    else:
+        print(json.dumps(values))
+
+
+if __name__ == "__main__":
+    main()

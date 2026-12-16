@@ -1,0 +1,11 @@
+/rankings / 200
+/rankings/ / 200
+/clan/:tag / 200
+/player/:tag / 200
+/clanes / 200
+/jugadores / 200
+/cwl / 200
+/cwl/grupo/:group / 200
+/estadisticas / 200
+/guerras / 200
+/proyecto / 200

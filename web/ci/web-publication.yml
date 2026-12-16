@@ -1,0 +1,70 @@
+name: web-publication
+# Design template, not active. Activation requires approval, repository
+# secrets and a DEV Cloudflare token scoped to the single account/Worker.
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Explicit target
+        type: choice
+        options: [dev]
+        default: dev
+  schedule:
+    - cron: "17 */6 * * *"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: web-publication-dev
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/experiment/web-serving-poc'
+    runs-on: ubuntu-latest
+    environment: cloudflare-dev
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Explicit environment guard
+        env:
+          TARGET: ${{ inputs.environment || 'dev' }}
+        run: |
+          python -m web.ops check-env "$TARGET" \
+            --catalog dev_coc --worker clanreport-web-dev
+      - name: Install
+        run: |
+          python -m pip install -r requirements.txt
+          npm ci --prefix web/frontend
+      - name: Build frontend
+        run: npm run build --prefix web/frontend
+      - name: Resolve the newest valid DEV snapshot
+        id: snapshot
+        env:
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+        run: python web/ci/resolve_snapshot.py --catalog dev_coc
+      - name: Publish data and stage the complete DEV release
+        env:
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
+          PREVIOUS_ID: ${{ steps.snapshot.outputs.previous }}
+        run: web/ci/stage_dev.sh
+      - name: Deploy the validated DEV stage
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: web/ci/deploy_dev.sh
+      - name: Post-deployment verification
+        run: web/ci/verify_dev.sh
+      - name: Publish operational summary
+        if: always()
+        run: python web/ci/summarize.py >> "$GITHUB_STEP_SUMMARY"
