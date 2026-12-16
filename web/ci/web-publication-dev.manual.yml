@@ -1,6 +1,6 @@
 name: web-publication-dev
-# Manual-only until DEV trials pass. Do not enable schedule/event triggers
-# before idempotence, failure-recovery and rollout tests succeed.
+# Manual-only DEV publication workflow. The temporary push trigger was
+# removed after the first controlled trial; schedule triggers stay off.
 
 on:
   workflow_dispatch:
@@ -13,12 +13,6 @@ on:
       source:
         description: '"latest" or a pinned snapshot ID'
         default: latest
-  # TEMPORARY: first controlled DEV trial only. Remove after validation.
-  push:
-    branches:
-      - experiment/web-serving-poc
-    paths:
-      - '.github/workflows/web-publication-dev.yml'
 
 permissions:
   contents: read

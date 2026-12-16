@@ -76,7 +76,7 @@ Inspected read-only with the Databricks SDK:
 Two workflow files exist:
 
 - `web/ci/web-publication.yml` is the **manual-dispatch template** kept for reference; a six-hour reconciliation cron is commented as future work. It defines `concurrency: web-publication-dev`, an explicit environment guard, and DEV-only catalog/Worker names.
-- `.github/workflows/web-publication-dev.yml` is the **active DEV workflow**. It triggers on `workflow_dispatch` (explicit target `dev`) and, temporarily, on pushes to `experiment/web-serving-poc` that touch the workflow file. The temporary push trigger is removed after validation; `workflow_dispatch` stays.
+- `.github/workflows/web-publication-dev.yml` is the **active DEV workflow**. It triggers on `workflow_dispatch` (explicit target `dev`) only. The temporary push trigger was removed after the first controlled trial; `workflow_dispatch` stays.
 
 The DEV workflow runs only on the experiment branch, uses the `cloudflare-dev` environment, and keeps the rollback target: it captures the newest existing Worker version before deploying, times the deployment, verifies the hosted entry asset and snapshot pointer, then collects the operational record from the stage report plus deployment/verification outputs and prints it into `$GITHUB_STEP_SUMMARY`.
 
