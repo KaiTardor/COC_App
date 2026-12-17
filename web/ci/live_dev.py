@@ -6,9 +6,10 @@ import json
 import re
 import subprocess
 from pathlib import Path
-from urllib.error import HTTPError
+from time import sleep
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from web.dev_release import ASSET_LIMIT, BUNDLE, CONFIG, HASH, PUBLIC, SNAPSHOT, VERSION, canonical, load
 from web.ops import unchanged
@@ -22,18 +23,38 @@ ASSET_REFERENCE = re.compile(
 )
 
 
+# Cloudflare rejects urllib's default Python-urllib user agent with HTTP 403 on every
+# asset path, while curl (used by the earlier successful CI steps) succeeds. Identify
+# this client explicitly; this neither bypasses a challenge nor changes permissions.
+USER_AGENT = "ClanReport-DEV-Publication/1.0"
+MAX_ATTEMPTS = 3
+
+
 def fetch(name, *, optional=False, revalidate=False):
     if not PUBLIC.fullmatch(name):
         raise ValueError(f"Invalid DEV asset path: {name}")
-    query = f"?publication-check={uuid4()}" if revalidate else ""
-    try:
-        route = "" if name == "index.html" else name
-        with urlopen(Request(f"{ORIGIN}/{route}{query}"), timeout=30) as response:
-            data = response.read(ASSET_LIMIT + 1)
-    except HTTPError as error:
-        if optional and error.code == 404:
-            return None
-        raise
+    route = "" if name == "index.html" else name
+    headers = {"User-Agent": USER_AGENT, "Accept": "*/*"}
+    if revalidate:
+        # Supported revalidation semantics. _headers already serves current.json and
+        # /versions/* as max-age=0, must-revalidate; no-cache forces a fresh response.
+        headers["Cache-Control"] = "no-cache"
+    request = Request(f"{ORIGIN}/{route}", headers=headers)
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        try:
+            with urlopen(request, timeout=30) as response:
+                data = response.read(ASSET_LIMIT + 1)
+            break
+        except HTTPError as error:
+            if optional and error.code == 404:
+                return None
+            if error.code < 500 or attempt == MAX_ATTEMPTS:
+                raise
+        except URLError:
+            if attempt == MAX_ATTEMPTS:
+                raise
+        if attempt < MAX_ATTEMPTS:
+            sleep(attempt)
     if len(data) > ASSET_LIMIT:
         raise ValueError(f"Oversize hosted DEV asset: {name}")
     if name.startswith("blobs/") and hashlib.sha256(data).hexdigest() != Path(name).stem:
