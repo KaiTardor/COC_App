@@ -8,19 +8,20 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from .contract import ASSET_LIMIT, encode
+from .contract import ASSET_LIMIT
 from .optimize import VERSION, load, package, packed_bytes
 from .publish import public_audit
 
 
 SITE = Path(__file__).parent / "cloudflare"
+CONFIG = SITE / "wrangler.dev.jsonc"
 LIMIT = 20_000
 SNAPSHOT = r"\d{8}T\d{6}Z-[a-f0-9]{8}"
 HASH = r"[a-f0-9]{64}"
 BUNDLE = re.compile(r"assets/(?:[A-Za-z0-9_-]+-[A-Za-z0-9_-]+\.(?:js|css)"
                     r"|silkscreen-latin-[A-Za-z0-9_-]+\.woff2|silkscreen-OFL-[A-Za-z0-9_-]+\.txt)")
 PUBLIC = re.compile(
-    rf"(?:index\.html|current\.json|robots\.txt|_headers|_redirects|{BUNDLE.pattern}"
+    rf"(?:index\.html|current\.json|frontend-assets\.json|robots\.txt|_headers|_redirects|{BUNDLE.pattern}"
     rf"|blobs/{HASH}\.json|versions/{SNAPSHOT}\.json)"
 )
 FORBIDDEN = re.compile(
@@ -44,16 +45,35 @@ def capacity(count, limit, warn, critical):
     }
 
 
-def blob_references(paths, manifests, *, exact=True):
+def canonical(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True,
+                      allow_nan=False).encode("utf-8")
+
+
+def release_identity(files, config=CONFIG):
+    """Hash validated served bytes and configuration, excluding operational metadata."""
+    return hashlib.sha256(canonical({
+        "assets": files,
+        "wrangler_config": hashlib.sha256(config.read_bytes()).hexdigest(),
+    })).hexdigest()
+
+
+def blob_references(paths, manifests, *, exact=True, fetch=None):
     seen = set()
+    visited = set()
 
     def visit(address, levels=0):
         if not isinstance(address, str) or not re.fullmatch(HASH, address):
             raise ValueError("Malformed content address")
         name = f"blobs/{address}.json"
         if name not in paths:
-            raise ValueError(f"Missing referenced blob: {name}")
+            if fetch is None:
+                raise ValueError(f"Missing referenced blob: {name}")
+            paths[name] = fetch(name)
         seen.add(name)
+        if (name, levels) in visited:
+            return
+        visited.add((name, levels))
         if levels:
             directory = load(paths[name])
             entries = directory.values() if isinstance(directory, dict) else directory
@@ -85,6 +105,8 @@ def blob_references(paths, manifests, *, exact=True):
             visit(ranking[kind]["aliases"])
             visit(ranking[kind]["cold"], 1)
             visit(ranking[kind]["hot"], 1)
+        for address in data.get("compatibility_blobs", []):
+            visit(address)
     if exact and seen != {name for name in paths if name.startswith("blobs/")}:
         raise ValueError("Stage contains blobs not referenced by either retained manifest")
     return seen
@@ -93,6 +115,7 @@ def blob_references(paths, manifests, *, exact=True):
 def validate(stage, expected_ids, *, limit=LIMIT, warn=80, critical=90, environment="dev"):
     paths = {}
     sizes = {}
+    hashes = {}
     for path in sorted(stage.rglob("*")):
         name = path.relative_to(stage).as_posix()
         if path.is_symlink():
@@ -106,13 +129,19 @@ def validate(stage, expected_ids, *, limit=LIMIT, warn=80, critical=90, environm
             raise ValueError(f"Asset exceeds 25 MiB: {name}")
         if FORBIDDEN.search(data):
             raise ValueError(f"Possible private configuration or source map: {name}")
-        if name.startswith("blobs/") and hashlib.sha256(data).hexdigest() != path.stem:
+        content_hash = hashlib.sha256(data).hexdigest()
+        if name.startswith("blobs/") and content_hash != path.stem:
             raise ValueError(f"Content-address mismatch: {name}")
         paths[name] = path
+        hashes[name] = content_hash
         sizes[name] = [len(data), packed_bytes(data)]
     required = {"index.html", "current.json", "robots.txt", "_headers", "_redirects"}
     if not required <= paths.keys() or not any(BUNDLE.fullmatch(name) for name in paths):
         raise ValueError("Incomplete static stage")
+    if "frontend-assets.json" in paths and load(paths["frontend-assets.json"]) != sorted(
+        name for name in paths if BUNDLE.fullmatch(name)
+    ):
+        raise ValueError("Invalid frontend asset inventory")
     if f'data-environment="{environment}"' not in paths["index.html"].read_text():
         raise ValueError("Frontend must be explicitly marked for the intended environment")
     manifests = {}
@@ -128,7 +157,7 @@ def validate(stage, expected_ids, *, limit=LIMIT, warn=80, critical=90, environm
     pointer = load(paths["current.json"])
     snapshot = pointer["snapshot_id"]
     if (snapshot not in manifests or pointer["format_version"] != VERSION
-            or pointer["sha256"] != hashlib.sha256(paths[f"versions/{snapshot}.json"].read_bytes()).hexdigest()):
+            or pointer["sha256"] != hashes[f"versions/{snapshot}.json"]):
         raise ValueError("Inconsistent current pointer")
     status = capacity(len(paths), limit, warn, critical)
     public_audit(stage)
@@ -144,6 +173,8 @@ def validate(stage, expected_ids, *, limit=LIMIT, warn=80, critical=90, environm
         "frontend": {k: v for k, v in sizes.items() if k == "index.html" or k.startswith("assets/")},
         "initial_gzip_estimate": sum(sizes[n][1] for n in initial),
         "initial_data_gzip_estimate": sum(sizes[n][1] for n in initial if n.endswith(".json")),
+        "release_identity": release_identity(hashes),
+        "manifest_sha256": pointer["sha256"],
     }
 
 
@@ -174,7 +205,8 @@ def copy_layout_blobs(source_blobs, destination_blobs, views):
     return seen
 
 
-def stage_release(current, previous, dist, output, gold_root, activate, retain_frontend, limits, *, local_pro=False):
+def stage_release(current, previous, dist, output, gold_root, activate, retain_frontend, limits, *,
+                  local_pro=False, live=None):
     snapshots = [current, *([previous] if previous else [])]
     reports = [load(source / "report.json") for source in snapshots]
     catalog, environment = ("pro_coc", "local-pro") if local_pro else ("dev_coc", "dev")
@@ -245,7 +277,7 @@ def stage_release(current, previous, dist, output, gold_root, activate, retain_f
                     if not destination.exists():
                         shutil.copyfile(retain_frontend / "blobs" / name, destination)
                     manifest["retained_retained_ranking_scopes"] = prior_scope
-                path.write_bytes(encode(manifest))
+                path.write_bytes(canonical(manifest))
             if obsolete:
                 manifests = {identifier: load(site / "versions" / f"{identifier}.json") for identifier in ids}
                 paths = {f"blobs/{path.name}": path for path in (site / "blobs").iterdir()}
@@ -254,9 +286,20 @@ def stage_release(current, previous, dist, output, gold_root, activate, retain_f
                     name = f"blobs/{address}.json"
                     if name not in reachable:
                         paths[name].unlink()
+        paths = {f"blobs/{path.name}": path for path in (site / "blobs").iterdir()}
+        for identifier in ids:
+            path = site / "versions" / f"{identifier}.json"
+            manifest = load(path)
+            if live and (prior := live.manifest(identifier)) is not None:
+                desired = blob_references(paths, {identifier: manifest}, exact=False)
+                retained = blob_references(paths, {identifier: prior}, exact=False,
+                                           fetch=lambda name: live.copy(name, site))
+                if missing := retained - desired:
+                    manifest["compatibility_blobs"] = sorted(Path(name).stem for name in missing)
+            path.write_bytes(canonical(manifest))
         active = activate or ids[0]
         manifest_bytes = (site / "versions" / f"{active}.json").read_bytes()
-        (site / "current.json").write_bytes(encode({
+        (site / "current.json").write_bytes(canonical({
             "format_version": VERSION, "snapshot_id": active,
             "sha256": hashlib.sha256(manifest_bytes).hexdigest(),
         }))
@@ -271,6 +314,12 @@ def stage_release(current, previous, dist, output, gold_root, activate, retain_f
                 if destination.exists() and destination.read_bytes() != path.read_bytes():
                     raise ValueError(f"Two frontend generations disagree about {relative}")
                 shutil.copyfile(path, destination)
+        if live:
+            for name in live.frontend_assets():
+                live.copy(name, site)
+        (site / "frontend-assets.json").write_bytes(canonical(sorted(
+            f"assets/{path.name}" for path in (site / "assets").iterdir()
+        )))
         html = (dist / "index.html").read_text()
         if html.count("<html lang=\"en\">") != 1 or html.count("<head>") != 1:
             raise ValueError("Unexpected frontend entry HTML")
@@ -291,6 +340,7 @@ if __name__ == "__main__":
     parser.add_argument("--activate")
     parser.add_argument("--dist", type=Path, required=True)
     parser.add_argument("--retain-frontend", type=Path)
+    parser.add_argument("--retain-live", type=Path, help="Captured active DEV publication evidence")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--gold-root", type=Path, default=Path("data/snapshots-dev"))
     parser.add_argument("--limit", type=int, default=LIMIT)
@@ -298,8 +348,14 @@ if __name__ == "__main__":
     parser.add_argument("--critical", type=float, default=90)
     parser.add_argument("--local-pro", action="store_true", help="Prepare a local PRO capacity package, never a DEV release")
     options = parser.parse_args()
+    live = None
+    if options.retain_live:
+        if options.local_pro:
+            parser.error("--retain-live is DEV-only")
+        from .ci.live_dev import LiveAssets
+        live = LiveAssets(load(options.retain_live))
     result = stage_release(options.current, options.previous, options.dist, options.out, options.gold_root,
-                           options.activate, options.retain_frontend,
-                           {"limit": options.limit, "warn": options.warn, "critical": options.critical},
-                           local_pro=options.local_pro)
+                            options.activate, options.retain_frontend,
+                            {"limit": options.limit, "warn": options.warn, "critical": options.critical},
+                            local_pro=options.local_pro, live=live)
     print(json.dumps(result, indent=2))

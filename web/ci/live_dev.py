@@ -1,0 +1,151 @@
+"""Read and compare the active static DEV release; this module never deploys."""
+
+import argparse
+import hashlib
+import json
+import re
+import subprocess
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+from uuid import UUID, uuid4
+
+from web.dev_release import ASSET_LIMIT, BUNDLE, CONFIG, HASH, PUBLIC, SNAPSHOT, VERSION, canonical, load
+
+ORIGIN = "https://clanreport-web-dev.clanreport.workers.dev"
+WRANGLER = ("npx", "--yes", "wrangler@4.173.1")
+RELEASE_MESSAGE = "DEV release sha256:"
+ASSET_REFERENCE = re.compile(
+    rb"(?:[A-Za-z0-9_-]+-[A-Za-z0-9_-]+\.(?:js|css)|silkscreen-latin-[A-Za-z0-9_-]+\.woff2"
+    rb"|silkscreen-OFL-[A-Za-z0-9_-]+\.txt)(?![A-Za-z0-9_.-])"
+)
+
+
+def fetch(name, *, optional=False, revalidate=False):
+    if not PUBLIC.fullmatch(name):
+        raise ValueError(f"Invalid DEV asset path: {name}")
+    query = f"?publication-check={uuid4()}" if revalidate else ""
+    try:
+        route = "" if name == "index.html" else name
+        with urlopen(Request(f"{ORIGIN}/{route}{query}"), timeout=30) as response:
+            data = response.read(ASSET_LIMIT + 1)
+    except HTTPError as error:
+        if optional and error.code == 404:
+            return None
+        raise
+    if len(data) > ASSET_LIMIT:
+        raise ValueError(f"Oversize hosted DEV asset: {name}")
+    if name.startswith("blobs/") and hashlib.sha256(data).hexdigest() != Path(name).stem:
+        raise ValueError(f"Invalid hosted DEV blob: {name}")
+    return data
+
+
+def wrangler_json(*args):
+    return json.loads(subprocess.check_output([*WRANGLER, *args, "--config", str(CONFIG), "--json"]))
+
+
+def active_version():
+    versions = wrangler_json("deployments", "status")["versions"]
+    if len(versions) != 1 or versions[0]["percentage"] != 100:
+        raise ValueError("DEV requires a single active Worker version")
+    return str(UUID(versions[0]["version_id"]))
+
+
+def hosted_manifest(identifier, *, optional=False):
+    data = fetch(f"versions/{identifier}.json", optional=optional, revalidate=True)
+    if data is None:
+        return None, None
+    manifest = json.loads(data)
+    if manifest["snapshot_id"] != identifier or manifest["format_version"] != VERSION:
+        raise ValueError("Invalid hosted DEV manifest")
+    return data, manifest
+
+
+def observe():
+    version = active_version()
+    details = wrangler_json("versions", "view", version)
+    if details["id"] != version:
+        raise ValueError("Worker version details do not match deployment status")
+    pointer = json.loads(fetch("current.json", revalidate=True))
+    identifier = pointer["snapshot_id"]
+    if pointer["format_version"] != VERSION or not re.fullmatch(SNAPSHOT, identifier):
+        raise ValueError("Invalid live DEV pointer")
+    data, _ = hosted_manifest(identifier)
+    if hashlib.sha256(data).hexdigest() != pointer["sha256"] or active_version() != version:
+        raise ValueError("Active DEV release changed or did not match its pointer")
+    message = (details.get("annotations") or {}).get("workers/message", "")
+    match = re.fullmatch(RELEASE_MESSAGE + f"({HASH})", message)
+    return {
+        "snapshot_id": identifier, "web_deployment": version, "manifest_sha256": pointer["sha256"],
+        "release_identity": match[1] if match else None,
+    }
+
+
+class LiveAssets:
+    def __init__(self, observed):
+        self.observed = observed
+        self.bootstrap_assets = {}
+
+    def manifest(self, identifier):
+        data, manifest = hosted_manifest(identifier, optional=identifier != self.observed["snapshot_id"])
+        if identifier == self.observed["snapshot_id"] and (
+            hashlib.sha256(data).hexdigest() != self.observed["manifest_sha256"]
+        ):
+            raise ValueError("Active manifest changed during DEV staging")
+        return manifest
+
+    def frontend_assets(self):
+        # Managed releases enumerate all bundles, including generations no longer linked by the entry.
+        data = fetch("frontend-assets.json", optional=not self.observed["release_identity"], revalidate=True)
+        if data is not None:
+            names = json.loads(data)
+            if not isinstance(names, list) or not all(isinstance(n, str) and BUNDLE.fullmatch(n) for n in names):
+                raise ValueError("Invalid hosted DEV frontend inventory")
+            return sorted(set(names))
+
+        # Bootstrap the existing release from its entry and the static Vite bundle references.
+        pending = [fetch("index.html", revalidate=True)]
+        while pending:
+            for match in ASSET_REFERENCE.findall(pending.pop()):
+                name = f"assets/{match.decode()}"
+                if name not in self.bootstrap_assets:
+                    contents = fetch(name)
+                    self.bootstrap_assets[name] = contents
+                    if name.endswith((".js", ".css")):
+                        pending.append(contents)
+            if len(self.bootstrap_assets) > 200:
+                raise ValueError("Unexpected number of legacy DEV frontend assets")
+        if not self.bootstrap_assets:
+            raise ValueError("No entry bundles found in the legacy DEV release")
+        return sorted(self.bootstrap_assets)
+
+    def copy(self, name, stage):
+        target = stage / name
+        prior = self.bootstrap_assets.get(name)
+        if not target.exists():
+            target.write_bytes(prior if prior is not None else fetch(name))
+        elif prior is not None and target.read_bytes() != prior:
+            raise ValueError(f"Two frontend generations disagree about {name}")
+        return target
+
+
+def unchanged(stage, observed):
+    return bool(observed.get("release_identity") == stage["release_identity"]
+                and observed["snapshot_id"] == stage["snapshot_id"]
+                and observed["manifest_sha256"] == stage["manifest_sha256"])
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--before", type=Path)
+    parser.add_argument("--stage-report", type=Path)
+    parser.add_argument("--github-output", type=Path)
+    args = parser.parse_args()
+    current = observe()
+    args.output.write_bytes(canonical(current))
+    if args.before and current != load(args.before):
+        raise ValueError("Active DEV release changed during staging")
+    if args.github_output:
+        with args.github_output.open("a", encoding="utf-8") as stream:
+            print(f"unchanged={str(unchanged(load(args.stage_report), current)).lower()}", file=stream)

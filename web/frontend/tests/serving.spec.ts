@@ -5,12 +5,14 @@ import { expect, test } from './browser-test'
 import { rankCandidates } from '../src/data'
 import type { RankFilter, Row } from '../src/data'
 
+const oracleFile = process.env.CLAN_ORACLE
 const oracle: {
   id: string
   search: Record<string, Record<'clan' | 'player', { tag: string; name: string }[]>>
   profiles: Record<'clan' | 'player', { tag: string; id: string }>
   rankings: { filter: RankFilter; rows: Row[] }[]
-} = JSON.parse(readFileSync(process.env.CLAN_ORACLE!, 'utf8'))
+} = oracleFile ? JSON.parse(readFileSync(oracleFile, 'utf8')) : {}
+test.skip(!oracleFile || !process.env.CLAN_SITE, 'Requires the staged DEV release and its Gold oracle')
 const output = process.env.CLAN_SCREENSHOTS
 if (output) mkdirSync(output, { recursive: true })
 

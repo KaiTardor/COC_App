@@ -16,6 +16,8 @@ STAGE = {
     "paths": 11981,
     "gzip_estimate": 320183685,
     "raw": 1249513441,
+    "release_identity": "1" * 64,
+    "manifest_sha256": "2" * 64,
     "data_pair": {"seconds": 79.4},
     "retained": [
         "20261206T175618Z-49a848df",
@@ -30,6 +32,18 @@ STAGE = {
         "critical_percent": 90,
     },
 }
+BEFORE = {
+    "snapshot_id": STAGE["snapshot_id"],
+    "web_deployment": "06645edf-48ec-45cd-90f2-01afb8f846a4",
+    "manifest_sha256": "3" * 64,
+    "release_identity": None,
+}
+AFTER = {
+    "snapshot_id": STAGE["snapshot_id"],
+    "web_deployment": "19d031e9-e415-4d5e-b459-cf5a93a8745e",
+    "manifest_sha256": STAGE["manifest_sha256"],
+    "release_identity": STAGE["release_identity"],
+}
 
 
 def stage_env(base):
@@ -38,8 +52,6 @@ def stage_env(base):
         "SNAPSHOT_ID": STAGE["snapshot_id"],
         "WEB_DEPLOYMENT": "19d031e9-e415-4d5e-b459-cf5a93a8745e",
         "VERIFY_OK": "true",
-        "ROLLBACK_VERSION": "06645edf-48ec-45cd-90f2-01afb8f846a4",
-        "ROLLBACK_SNAPSHOT": STAGE["snapshot_id"],
         "GITHUB_SHA": "aff34ac826b0eef1661be974b9d3ede4d9b3ede4d9",
         "GITHUB_RUN_ID": "49923044138",
         "GITHUB_SERVER_URL": "https://github.com",
@@ -54,6 +66,8 @@ class WriteRecordTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             (base / "stage-report.json").write_text(json.dumps(STAGE))
+            (base / "active-before.json").write_text(json.dumps(BEFORE))
+            (base / "active-after.json").write_text(json.dumps(AFTER))
             with mock.patch.dict(os.environ, stage_env(base)):
                 entry = write_record.build_entry()
         self.assertEqual(entry["environment"], "dev")
@@ -72,6 +86,7 @@ class WriteRecordTest(unittest.TestCase):
         self.assertEqual(entry["rollback_target"]["web_deployment"],
                          "06645edf-48ec-45cd-90f2-01afb8f846a4")
         self.assertEqual(entry["deployment_seconds"], 75)
+        self.assertEqual(entry["result"], "deployed")
         text = summary(entry)
         for expected in ("Git commit", "aff34ac", "Actions run", "#49923044138",
                          "Catalog", "dev_coc", "Rollback target",
@@ -80,6 +95,22 @@ class WriteRecordTest(unittest.TestCase):
                          "75.0 s", "Validation", "hosted checks passed",
                          "1,249,513,441 bytes"):
             self.assertIn(expected, text)
+
+    def test_skip_records_active_version_without_deployment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / "stage-report.json").write_text(json.dumps(STAGE))
+            for name in ("active-before.json", "active-after.json"):
+                (base / name).write_text(json.dumps(AFTER))
+            env = stage_env(base)
+            env.update(SKIP_UNCHANGED="true", WEB_DEPLOYMENT="", DEPLOY_START="", DEPLOY_END="")
+            with mock.patch.dict(os.environ, env):
+                entry = write_record.build_entry()
+        self.assertEqual(entry["result"], "skipped_unchanged")
+        self.assertEqual(entry["active_release"], AFTER)
+        self.assertIsNone(entry["web_deployment"])
+        self.assertIsNone(entry["web_published_at"])
+        self.assertIsNone(entry["deployment_seconds"])
 
     def test_build_entry_without_stage_reports_failure(self):
         with tempfile.TemporaryDirectory() as directory:

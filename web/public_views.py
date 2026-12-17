@@ -93,7 +93,9 @@ PEERS = """
            coalesce(sum(a.attacks) filter (where comparable),0)::bigint as matched,
            coalesce(sum(peer_attacks) filter (where comparable),0)::bigint as peers,
            sum(triples) filter (where comparable)::bigint as own_triples,
-           sum(a.attacks * (peer_triples / nullif(peer_attacks,0))) filter (where comparable) as peer_triples
+           sum(a.attacks * (peer_triples / nullif(peer_attacks,0))
+               order by a.month_start_date, a.id_division nulls first, a.attacker_th, a.defender_th, a.id_attacker)
+               filter (where comparable) as peer_triples
     from scored a join dim_player p on p.id_player=a.id_attacker
     where p.player_tag is not null group by 1,2,3 order by 1,2,3
 """

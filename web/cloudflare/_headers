@@ -11,6 +11,10 @@
   ! Cache-Control
   Cache-Control: public, max-age=0, must-revalidate
 
+/frontend-assets.json
+  ! Cache-Control
+  Cache-Control: public, max-age=0, must-revalidate
+
 /blobs/*
   ! Cache-Control
   Cache-Control: public, max-age=31536000, immutable

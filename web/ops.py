@@ -56,6 +56,8 @@ def _rollback_text(target):
         parts.append(str(target["snapshot_id"]))
     if target.get("web_deployment"):
         parts.append(f"`{target['web_deployment']}`")
+    if target.get("manifest_sha256"):
+        parts.append(f"`{target['manifest_sha256']}`")
     return " / ".join(parts) if parts else None
 
 
@@ -78,7 +80,10 @@ def _capacity_text(capacity):
 
 def summary(entry):
     """GitHub Actions summary; public-safe fields only."""
-    state = "Failed" if entry.get("failure") else "Succeeded"
+    state = "Failed" if entry.get("failure") else {
+        "skipped_unchanged": "Skipped · desired release already active",
+        "deployed": "Deployed",
+    }.get(entry.get("result"), "Succeeded")
     lines = [
         f"## Web publication · {entry.get('environment', 'unknown')}",
         "",
@@ -92,11 +97,15 @@ def summary(entry):
         ("Actions run", f"#{entry['actions_run_id']}" if entry.get("actions_run_id") else None),
         ("Actions run URL", entry.get("actions_run_url")),
         ("Catalog", entry.get("catalog")),
-        ("Snapshot", entry.get("snapshot_id")),
+        ("Requested source", entry.get("requested_source")),
+        ("Requested snapshot", entry.get("requested_snapshot")),
+        ("Staged snapshot", entry.get("snapshot_id")),
         ("Snapshot published", entry.get("snapshot_published_at")),
         ("Deployment", f"`{entry['web_deployment']}`" if entry.get("web_deployment") else None),
         ("Web published", entry.get("web_published_at")),
         ("Rollback target", _rollback_text(entry.get("rollback_target"))),
+        ("Observed active release", _rollback_text(entry.get("active_release"))),
+        ("Desired release SHA-256", entry.get("desired_release_identity")),
         ("Retained snapshots", ", ".join(entry.get("retained_snapshots", []))),
         ("Assets", entry.get("assets")),
         ("Raw size", f"{entry['raw_bytes']:,} bytes" if entry.get("raw_bytes") is not None else None),
