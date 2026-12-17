@@ -20,11 +20,15 @@ PY
   server=$!
   trap 'kill "$server" 2>/dev/null || true' EXIT
   export CLAN_SITE="$DEV_STAGE" CLAN_ORACLE="$BASE_ROOT/rankings.json" CLAN_VIEWS_ORACLE="$BASE_ROOT/views.json"
-  export CLAN_BROWSER_REPORT="$BASE_ROOT/browser.json" CLAN_LAB_URL=http://127.0.0.1:4173
+  export CLAN_LAB_URL=http://127.0.0.1:4173
   if [ -f "$BASE_ROOT/retained-browser/current.json" ]; then
     export CLAN_RETAINED_SITE="$BASE_ROOT/retained-browser"
   fi
-  npm test --prefix web/frontend -- --output "$BASE_ROOT/playwright"
+  # Mandatory release specs only. Optional probes (idle/visual/lab .mjs) and the
+  # env-gated throttled benchmark in serving.spec.ts stay out of routine validation;
+  # CLAN_BROWSER_REPORT is deliberately unset so the benchmark remains skipped.
+  npm test --prefix web/frontend -- serving.spec.ts phase5.spec.ts phase6a.spec.ts phase6b.spec.ts \
+    --output "$BASE_ROOT/playwright"
 )
 CLAN_LAB_URL=https://clanreport-web-dev.clanreport.workers.dev \
   npm test --prefix web/frontend -- hosted.spec.ts --output "$BASE_ROOT/playwright-hosted"

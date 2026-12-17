@@ -50,6 +50,8 @@ Ejecuta manualmente **web-publication-dev** en `experiment/web-serving-poc`, con
 
 El runner exige 7 GiB libres antes de preparar los paquetes, usa una carpeta desechable y borra los intermedios conforme avanza. `validate` elimina el primer sitio antes de regenerarlo; los datos Gold verificados se reutilizan solo en el mismo job. El paso final limpia los paquetes incluso si hay un fallo. El artefacto `dev-evidence` conserva informes, punteros y manifiestos públicos durante 14 días. Los datos y las credenciales se quedan fuera del repositorio y de los artefactos.
 
+La validación se divide en tres niveles: las suites ligeras de Python y las specs funcionales (`serving`, `phase5`, `phase6a`, `phase6b`, `hosted`) son obligatorias en `validate`; la operación `validate` además actúa como validación de release (paridad numérica, reensamblado determinista y compatibilidad retenida); las sondas `.mjs` de laboratorio/visual y el benchmark con `CLAN_BROWSER_REPORT` son opcionales y no se ejecutan salvo petición expresa. Una publicación rutinaria no ejecuta ninguna suite histórica.
+
 Pendiente: confirmación manual del propietario sobre la revocación de la sesión OAuth local de Wrangler expuesta en el diagnóstico anterior. El workflow utiliza únicamente las credenciales del entorno DEV.
 
 Los informes históricos y capturas anteriores se conservan en Git (`git show bd9b85c:web/PHASE7B.md`). Consulta los [límites de Static Assets](https://developers.cloudflare.com/workers/platform/limits/#static-assets) al revisar el presupuesto.

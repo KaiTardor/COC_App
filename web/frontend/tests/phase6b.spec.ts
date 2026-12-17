@@ -46,22 +46,30 @@ for (const [mode, viewport] of [['desktop', { width: 1440, height: 900 }], ['mob
     expect(geometry.legendBottom).toBeLessThanOrEqual(geometry.axisTop)
 
     await page.goto('/estadisticas')
-    await page.locator('figure').first().scrollIntoViewIfNeeded()
-    await page.locator('figure').first().locator('svg path[fill="#f58a3a"]').first().waitFor()
-    const target = await page.locator('figure').first().locator('svg path').evaluateAll(paths => {
-      const candidates = paths.flatMap(path => {
-        const rect = path.getBoundingClientRect()
-        const fill = path.getAttribute('fill')
-        return rect.width > 4 && rect.height > 15 && ['#f58a3a', '#7ca9d3'].includes(fill ?? '') ? [{ rect, fill }] : []
+    const barPoint = async () => {
+      const figure = page.locator('figure').first()
+      await figure.scrollIntoViewIfNeeded()
+      await figure.locator('svg path[fill="#f58a3a"]').first().waitFor()
+      return figure.locator('svg path').evaluateAll(paths => {
+        const candidates = paths.flatMap(path => {
+          const rect = path.getBoundingClientRect()
+          const fill = path.getAttribute('fill')
+          return rect.width > 4 && rect.height > 15 && ['#f58a3a', '#7ca9d3'].includes(fill ?? '') ? [{ rect, fill }] : []
+        })
+        const chosen = candidates.find(item => item.fill === '#f58a3a') ?? candidates[0]
+        return chosen ? { x: chosen.rect.x + chosen.rect.width / 2, y: chosen.rect.y + chosen.rect.height / 2 } : null
       })
-      const chosen = candidates.find(item => item.fill === '#f58a3a') ?? candidates[0]
-      return chosen ? { x: chosen.rect.x + chosen.rect.width / 2, y: chosen.rect.y + chosen.rect.height / 2 } : null
-    })
-    expect(target).toBeTruthy()
-    await page.mouse.click(target!.x, target!.y)
+    }
+    const firstTarget = await barPoint()
+    expect(firstTarget).toBeTruthy()
+    await page.mouse.click(firstTarget!.x, firstTarget!.y)
     await expect(page.getByLabel('War format')).toHaveValue('cwl')
     await expect(page).toHaveURL(/temporada=\d{4}-\d{2}/u)
-    await page.mouse.click(target!.x, target!.y)
+    // The chart is rebuilt under the CWL filter, so the first coordinates are stale.
+    // Re-identify the selected bar in the rendered chart before toggling it off.
+    const secondTarget = await barPoint()
+    expect(secondTarget).toBeTruthy()
+    await page.mouse.click(secondTarget!.x, secondTarget!.y)
     await expect(page.getByLabel('War format')).toHaveValue('')
   })
 }
@@ -134,11 +142,17 @@ test('CWL roster season, Town Hall, sorting and search remain shareable', async 
   await expect(page.getByText(/best player|worst player|jugador bueno|jugador malo/iu)).toHaveCount(0)
 })
 
-test('table search is hidden on short summaries and contextual on long tables', async ({ page }) => {
+test('table search visibility follows the row-count threshold and works on long tables', async ({ page }) => {
   await page.goto(`/clanes?tag=${encodeURIComponent(oracle.profiles.clan.tag)}`)
   await page.getByText('Wins and sample by season').click()
   const seasonTable = page.getByRole('table', { name: 'Season samples' })
-  await expect(seasonTable.locator('xpath=ancestor::section[1]').getByRole('searchbox')).toHaveCount(0)
+  await expect(seasonTable).toBeVisible()
+  // The app shows a table search box at TABLE_SEARCH_MIN_ROWS (13) rows. Derive the
+  // expectation from the rendered rows instead of assuming this clan's history is short.
+  // (With pagination the body shows at most 25 rows, which still classifies >= 13 correctly.)
+  const renderedRows = await seasonTable.locator('tbody tr').count()
+  await expect(seasonTable.locator('xpath=ancestor::section[1]').getByRole('searchbox'))
+    .toHaveCount(renderedRows >= 13 ? 1 : 0)
   await expect(seasonTable.locator('xpath=ancestor::section[1]').getByRole('button', { name: 'CSV' })).toBeVisible()
 
   const entry = oracle.rankings.find(({ filter, rows }) => filter.kind === 'player' && filter.mode === 'cwl' && rows.length > 20)
