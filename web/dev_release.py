@@ -178,31 +178,37 @@ def validate(stage, expected_ids, *, limit=LIMIT, warn=80, critical=90, environm
     }
 
 
-def copy_layout_blobs(source_blobs, destination_blobs, views):
-    """Copy one retained layout's directory and leaf blobs from a prior stage."""
-    seen = set()
+class LocalAssets:
+    """Use a saved release as the compatibility source for offline validation."""
 
-    def copy(address, levels=0):
-        if not re.fullmatch(HASH, address):
-            raise ValueError("Invalid retained layout address")
-        name = f"{address}.json"
-        destination = destination_blobs / name
-        if not destination.exists():
-            shutil.copyfile(source_blobs / name, destination)
-        if address in seen:
-            return
-        seen.add(address)
-        if levels:
-            directory = load(source_blobs / name)
-            entries = directory.values() if isinstance(directory, dict) else directory
-            for entry in entries:
-                copy(entry, levels - 1)
+    def __init__(self, root):
+        self.root = root
 
-    for address, encoding, *_ in views.values():
-        if encoding not in (0, 1, 2):
-            raise ValueError("Invalid retained layout encoding")
-        copy(address, int(encoding != 0))
-    return seen
+    def manifest(self, identifier):
+        path = self.root / "versions" / f"{identifier}.json"
+        if not path.is_file():
+            return None
+        manifest = load(path)
+        if manifest["snapshot_id"] != identifier or manifest["format_version"] != VERSION:
+            raise ValueError(f"Invalid retained manifest: {path.name}")
+        return manifest
+
+    def frontend_assets(self):
+        names = sorted(f"assets/{path.name}" for path in (self.root / "assets").iterdir())
+        if not all(BUNDLE.fullmatch(name) for name in names):
+            raise ValueError("Unexpected local retained frontend bundle")
+        return names
+
+    def copy(self, name, stage):
+        source = self.root / name
+        target = stage / name
+        if source.is_symlink() or not source.is_file():
+            raise ValueError(f"Invalid local retained asset: {name}")
+        if not target.exists():
+            shutil.copyfile(source, target)
+        elif target.read_bytes() != source.read_bytes():
+            raise ValueError(f"Two frontend generations disagree about {name}")
+        return target
 
 
 def stage_release(current, previous, dist, output, gold_root, activate, retain_frontend, limits, *,
@@ -217,83 +223,21 @@ def stage_release(current, previous, dist, output, gold_root, activate, retain_f
         raise ValueError("Requested snapshot is not in the DEV retention set")
     if output.exists():
         raise FileExistsError(output)
+    if live and retain_frontend:
+        raise ValueError("Choose only one retained asset source")
+    retained_source = live or (LocalAssets(retain_frontend) if retain_frontend else None)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".clan-dev-release-", dir=output.parent) as temp:
         site = Path(temp) / "site"
         data_stats = package(current, previous, site, gold_root)
-        if retain_frontend and not local_pro:
-            obsolete = set()
-            for identifier in ids:
-                path = site / "versions" / f"{identifier}.json"
-                prior_path = retain_frontend / "versions" / path.name
-                manifest = load(path)
-                if not prior_path.is_file() or "retained_public_views" not in manifest:
-                    continue
-                prior = load(prior_path)
-                old_views = manifest["retained_public_views"]
-                prior_views = prior["public_views"]
-                if ({key: value for key, value in old_views.items() if key != "peers"} !=
-                        {key: value for key, value in prior_views.items() if key != "peers"} or
-                        any(manifest.get(key) != prior.get(key) for key in ("global", "coverage", "search", "case", "profiles")) or
-                        {key: value for key, value in manifest["ranking"].items() if key != "scopes"} !=
-                        {key: value for key, value in prior["ranking"].items() if key != "scopes"}):
-                    raise ValueError(f"Retained Phase 5 data differs for {identifier}")
-                if old_views["peers"] != prior_views["peers"]:
-                    # The prior SQL floating-point reduction can emit different
-                    # last bits across runs. Keep the actual deployed bytes for
-                    # browsers holding that manifest.
-                    old_peer, old_encoding = old_views["peers"]
-                    prior_peer, prior_encoding = prior_views["peers"]
-                    if old_encoding != 1 or prior_encoding != 1 or not re.fullmatch(HASH, prior_peer):
-                        raise ValueError("Unexpected retained peers layout")
-                    obsolete.update([old_peer, *load(site / "blobs" / f"{old_peer}.json")])
-                    peer_index = retain_frontend / "blobs" / f"{prior_peer}.json"
-                    for peer_hash in [prior_peer, *load(peer_index)]:
-                        if not re.fullmatch(HASH, peer_hash):
-                            raise ValueError("Invalid retained peers leaf")
-                        name = f"{peer_hash}.json"
-                        destination = site / "blobs" / name
-                        if not destination.exists():
-                            shutil.copyfile(retain_frontend / "blobs" / name, destination)
-                    manifest["retained_public_views"] = prior_views
-                address = prior["ranking"]["scopes"]
-                if address != manifest["ranking"]["scopes"]:
-                    if not re.fullmatch(HASH, address):
-                        raise ValueError("Invalid retained ranking scope")
-                    name = f"{address}.json"
-                    destination = site / "blobs" / name
-                    if not destination.exists():
-                        shutil.copyfile(retain_frontend / "blobs" / name, destination)
-                    manifest["retained_ranking_scopes"] = address
-                if "retained_public_views" in prior:
-                    copy_layout_blobs(retain_frontend / "blobs", site / "blobs", prior["retained_public_views"])
-                    manifest["retained_retained_public_views"] = prior["retained_public_views"]
-                prior_scope = prior.get("retained_ranking_scopes")
-                if prior_scope and prior_scope != manifest["ranking"]["scopes"]:
-                    if not re.fullmatch(HASH, prior_scope):
-                        raise ValueError("Invalid retained ranking scope")
-                    name = f"{prior_scope}.json"
-                    destination = site / "blobs" / name
-                    if not destination.exists():
-                        shutil.copyfile(retain_frontend / "blobs" / name, destination)
-                    manifest["retained_retained_ranking_scopes"] = prior_scope
-                path.write_bytes(canonical(manifest))
-            if obsolete:
-                manifests = {identifier: load(site / "versions" / f"{identifier}.json") for identifier in ids}
-                paths = {f"blobs/{path.name}": path for path in (site / "blobs").iterdir()}
-                reachable = blob_references(paths, manifests, exact=False)
-                for address in obsolete:
-                    name = f"blobs/{address}.json"
-                    if name not in reachable:
-                        paths[name].unlink()
         paths = {f"blobs/{path.name}": path for path in (site / "blobs").iterdir()}
         for identifier in ids:
             path = site / "versions" / f"{identifier}.json"
             manifest = load(path)
-            if live and (prior := live.manifest(identifier)) is not None:
+            if retained_source and not local_pro and (prior := retained_source.manifest(identifier)) is not None:
                 desired = blob_references(paths, {identifier: manifest}, exact=False)
                 retained = blob_references(paths, {identifier: prior}, exact=False,
-                                           fetch=lambda name: live.copy(name, site))
+                                           fetch=lambda name: retained_source.copy(name, site))
                 if missing := retained - desired:
                     manifest["compatibility_blobs"] = sorted(Path(name).stem for name in missing)
             path.write_bytes(canonical(manifest))
@@ -304,19 +248,12 @@ def stage_release(current, previous, dist, output, gold_root, activate, retain_f
             "sha256": hashlib.sha256(manifest_bytes).hexdigest(),
         }))
         (site / "assets").mkdir()
-        sources = [*([retain_frontend] if retain_frontend else []), dist]
-        for source in sources:
-            for path in (source / "assets").iterdir():
-                relative = f"assets/{path.name}"
-                if path.is_symlink() or not path.is_file() or not BUNDLE.fullmatch(relative):
-                    raise ValueError(f"Unexpected frontend bundle: {relative}")
-                destination = site / relative
-                if destination.exists() and destination.read_bytes() != path.read_bytes():
-                    raise ValueError(f"Two frontend generations disagree about {relative}")
-                shutil.copyfile(path, destination)
-        if live:
-            for name in live.frontend_assets():
-                live.copy(name, site)
+        frontend = LocalAssets(dist)
+        for name in frontend.frontend_assets():
+            frontend.copy(name, site)
+        if retained_source:
+            for name in retained_source.frontend_assets():
+                retained_source.copy(name, site)
         (site / "frontend-assets.json").write_bytes(canonical(sorted(
             f"assets/{path.name}" for path in (site / "assets").iterdir()
         )))

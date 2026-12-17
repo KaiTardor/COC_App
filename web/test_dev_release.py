@@ -176,3 +176,6 @@ print(report['release_identity'])
         for address in old_blobs:
             path = Path("blobs") / f"{address}.json"
             self.assertEqual((compatible / path).read_bytes(), (first / path).read_bytes())
+        repeated = stage_release(source, None, dist, self.root / "repeated", None, None, compatible,
+                                 {"limit": 20000, "warn": 80, "critical": 90})
+        self.assertTrue(unchanged(repeated, validate(compatible, {SNAPSHOT})))

@@ -96,9 +96,9 @@ test('a popular corpus term makes a single search data request and misses are no
   await expect(page.getByRole('button', { name: '#NOTFOUND', exact: true })).toHaveCount(0)
 })
 
-test('a pinned Phase 5 frontend still resolves its ranking scopes and old peer layout', async ({ page }) => {
-  const prior = process.env.CLAN_PHASE5_SITE
-  test.skip(!prior, 'Requires the saved Phase 5 entry and manifests')
+test('a pinned earlier release still resolves its ranking scopes and old peer layout', async ({ page }) => {
+  const prior = process.env.CLAN_RETAINED_SITE
+  test.skip(!prior, 'Requires the saved entry and manifests from an earlier release of the same snapshot')
   await page.route(url => url.pathname === '/', route => route.fulfill({
     contentType: 'text/html', body: readFileSync(join(prior!, 'index.html')),
   }))

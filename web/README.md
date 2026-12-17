@@ -35,7 +35,7 @@ CLAN_SITE="$DEV_STAGE" CLAN_ORACLE="$BASE_ROOT/rankings.json" \
   npm test --prefix web/frontend
 ```
 
-Para validar la compatibilidad con un layout anterior, define `CLAN_PHASE5_SITE` con un sitio local de ese layout para el mismo snapshot. `tests/hosted.spec.ts` comprueba rutas y cabeceras en DEV con `CLAN_LAB_URL=https://clanreport-web-dev.clanreport.workers.dev`. Los informes y las capturas opcionales se guardan fuera del checkout. `web.benchmark`, `web.v3_validate` y `web.verify_public_views` sirven para comprobar paridad de datos; `web.capacity_review` y los ensayos del navegador miden capacidad y rendimiento.
+Para validar la compatibilidad con un release anterior del mismo snapshot, define `RETAIN_FRONTEND` con su sitio guardado antes de ensamblar. Define `CLAN_RETAINED_SITE` con esa misma ruta al ejecutar Playwright. `tests/hosted.spec.ts` comprueba rutas y cabeceras en DEV con `CLAN_LAB_URL=https://clanreport-web-dev.clanreport.workers.dev`. Los informes y las capturas opcionales se guardan fuera del checkout. `web.benchmark`, `web.v3_validate` y `web.verify_public_views` sirven para comprobar paridad de datos; `web.capacity_review` y los ensayos del navegador miden capacidad y rendimiento.
 
 ## Publicación y reversión
 
