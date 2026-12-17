@@ -58,23 +58,25 @@ La validación se divide en tres niveles: las suites ligeras de Python y las spe
 
 | Operación | Resultado esperado |
 |---|---|
-| `preflight` | Descarga el snapshot PRO solicitado y su predecesor, construye el release, mide rutas/tamaño/capacidad y guarda evidencia. No captura ni modifica el Worker activo. No despliega. |
+| `preflight` | Descarga el snapshot PRO solicitado y su predecesor, construye el release, verifica integridad numérica y reensamblado determinista, mide rutas/tamaño/capacidad y guarda evidencia. No usa credenciales de escritura de Cloudflare ni requiere Worker existente. No despliega. |
 | `bootstrap` | Primera publicación PRO. Requiere aprobación de `cloudflare-pro`. No usa rollback previo; si falla antes de activar, no hay release PRO activo. |
 | `publish` | Publica un snapshot exacto solo si la identidad cambia y el snapshot no es anterior al activo. Usa la misma verificación hospedada que DEV. |
 | `rollback-restore` | Rollback y restauración protegidos con versión, snapshot y hash de manifiesto capturados. |
 
 ### Disparador automático (objetivo final)
 
-El workflow acepta `repository_dispatch` (`gold-export-complete`) con `client_payload.snapshot_id` y también `workflow_dispatch` manual. El disparo automático debe ejecutarse desde infraestructura existente de Databricks al final de una exportación Gold correcta (sin PC personal y sin servicios de pago): una tarea final puede llamar a la API de GitHub con un token de alcance mínimo guardado en secretos de Databricks. Mientras `cloudflare-pro` exija aprobadores, la activación sigue siendo manual; cuando el propietario lo apruebe explícitamente, se puede relajar la protección del entorno para dejar la publicación desatendida. El workflow siempre publica un snapshot exacto, rechaza snapshots anteriores al activo y omite releases idénticos.
+Usar la API REST `workflow_dispatch` de GitHub (no `repository_dispatch`). Al final de una exportación Gold PRO correcta, una tarea de Databricks llama a `POST /repos/KaiTardor/COC_App/actions/workflows/web-publication-pro.yml/dispatches` con `ref=main` y `inputs` que incluyan el `source` = snapshot ID exacto exportado y `operation=publish`. El token debe ser un fine-grained PAT limitado a `COC_App` con permiso **Actions: Read and write** únicamente (sin Contents). Guardarlo en secretos de Databricks; no usar PAT clásico ni token con Contents.
+
+Mientras `cloudflare-pro` exija aprobadores, la activación seguirá requiriendo aprobación manual. La publicación automática desatendida solo se habilita cuando el propietario lo apruebe explícitamente y relaje la protección del entorno. El workflow valida el snapshot exacto, rechaza snapshots anteriores al activo, omite releases idénticos y usa concurrencia `web-publication-pro`.
 
 ### Configuración manual requerida (propietario)
 
-1. Crear el entorno GitHub `cloudflare-pro` con revisores obligatorios, rama `main` permitida y autoaprobación deshabilitada.
-2. Crear el Worker `clanreport-web` en la cuenta Cloudflare de producción y un token API de despliegue con permisos mínimos (Workers Scripts Edit + lectura de cuenta necesaria). Guardarlo como `CLOUDFLARE_API_TOKEN`/`CLOUDFLARE_ACCOUNT_ID` en `cloudflare-pro`, separado de DEV.
+1. Crear el entorno GitHub `cloudflare-pro` con revisores obligatorios, ramas de despliegue permitidas solo `main` y **no** habilitar “Prevent self-review” mientras el único revisor sea el propietario. Mantener `cloudflare-dev` aislado.
+2. Crear/confirmar el Worker `clanreport-web` en la cuenta Cloudflare de producción. Crear un token API dedicado de mínimos privilegios (Workers Scripts: Edit; Account Workers Scripts: Read; sin permisos de zona/DNS innecesarios). Guardarlo como `CLOUDFLARE_API_TOKEN` y `CLOUDFLARE_ACCOUNT_ID` en `cloudflare-pro`, separados de DEV.
 3. Guardar credenciales Databricks de solo lectura para `pro_coc` (`DATABRICKS_HOST`, `DATABRICKS_TOKEN`) en `cloudflare-pro`.
-4. Ejecutar **web-publication-pro** con `operation=preflight` y `source=latest` en un runner de GitHub Actions. Revisar `pro-evidence`: rutas, bytes gzip, activo mayor y margen frente a 20.000 archivos / 25 MiB por activo.
-5. Solo tras aprobar el preflight: ejecutar `bootstrap` manualmente. Mantener Render público hasta confirmar el corte.
-6. Para automatizar: añadir al job de Databricks una llamada autenticada `repository_dispatch` con `snapshot_id`; mantener aprobadores hasta la aprobación explícita de publicación desatendida.
+4. Ejecutar **web-publication-pro** con `operation=preflight` y `source=latest` en un runner de GitHub Actions (sin credenciales de escritura Cloudflare). Revisar `pro-evidence`: rutas, bytes gzip, activo mayor y margen frente a 20.000 archivos / 25 MiB por activo, integridad numérica y reensamblado determinista.
+5. Solo tras aprobar el preflight: ejecutar `bootstrap` manualmente. Si ya existe un Worker placeholder, el bootstrap lo despliega como primera versión gestionada (sin rollback previo); si falla la verificación hospedada, no se considera corte y Render sigue activo.
+6. Para automatizar: añadir al job de Databricks la llamada `workflow_dispatch` autenticada con el snapshot ID exacto; mantener aprobadores hasta la aprobación explícita de publicación desatendida.
 
 ### Capacidad y fallback
 

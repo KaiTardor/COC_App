@@ -28,8 +28,6 @@ on:
       rollback_manifest:
         description: Captured PRO rollback manifest SHA-256
         default: ''
-  repository_dispatch:
-    types: [gold-export-complete]
 
 permissions:
   contents: read
@@ -111,17 +109,9 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: python -m web.ci.live_dev "$ACTIVE_RELEASE"
-      - name: Capture active PRO release for preflight retention (best effort)
-        id: preflight_before
-        if: env.OPERATION == 'preflight'
-        continue-on-error: true
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: python -m web.ci.live_dev "$ACTIVE_RELEASE"
       - name: Record bootstrap/preflight state
         id: bootstrap_state
-        if: env.OPERATION == 'bootstrap' || (env.OPERATION == 'preflight' && steps.preflight_before.outcome != 'success')
+        if: env.OPERATION == 'bootstrap' || env.OPERATION == 'preflight'
         run: |
           printf '{"snapshot_id":null,"web_deployment":null,"manifest_sha256":null,"release_identity":null}\n' > "$ACTIVE_RELEASE"
           echo "No active PRO release captured ($OPERATION)."
@@ -178,6 +168,30 @@ jobs:
             unset ACTIVE_RELEASE
           fi
           bash web/ci/stage_dev.sh
+      - name: Verify numerical integrity and deterministic restaging
+        id: preflight_checks
+        if: env.OPERATION == 'preflight'
+        env:
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
+        run: |
+          python -m web.v3_oracle "$GOLD_ROOT/$SNAPSHOT_ID" "$BASE_ROOT/rankings.json"
+          python -m web.verify_public_views "$GOLD_ROOT/$SNAPSHOT_ID" "$BASE_ROOT/v6-$SNAPSHOT_ID" "$BASE_ROOT/views.json" > "$BASE_ROOT/views-check.log"
+          mv -- "$BASE_ROOT/stage-report.json" "$BASE_ROOT/first-stage-report.json"
+          rm -r -- "$DEV_STAGE" "$BASE_ROOT/v6-$SNAPSHOT_ID" "$BASE_ROOT/v6-$PREVIOUS_ID"
+          export ACTIVE_RELEASE=""
+          PYTHONHASHSEED=97 bash web/ci/stage_dev.sh > "$BASE_ROOT/repeat-build.log"
+          python - "$BASE_ROOT" <<'PY'
+          import sys
+          from pathlib import Path
+          from web.dev_release import load
+          root = Path(sys.argv[1])
+          first, second = (load(root / name) for name in ("first-stage-report.json", "stage-report.json"))
+          for field in ("release_identity", "manifest_sha256", "paths", "raw", "retained"):
+              if first[field] != second[field]:
+                  raise SystemExit(f"Determinism failed for {field}: {first[field]} != {second[field]}")
+          print(f"Independent restage matched all {first['paths']} paths: {first['release_identity']}")
+          print(f"Active manifest SHA-256: {first['manifest_sha256']}")
+          PY
       - name: Compare desired and active PRO release identities
         id: compare
         if: env.OPERATION == 'publish'
@@ -203,7 +217,7 @@ jobs:
         run: |
           if [[ "$OPERATION" == preflight ]]; then
             echo "VERIFY_OK=true" >> "${GITHUB_OUTPUT:-/dev/null}"
-            echo "Preflight staged and measured release; no deployment performed."
+            echo "Preflight staged, measured, and deterministically restaged; no deployment performed."
             exit 0
           fi
           bash web/ci/verify_dev.sh
@@ -235,7 +249,7 @@ jobs:
           SKIP_UNCHANGED: ${{ steps.compare.outputs.unchanged }}
           REQUESTED_SOURCE: ${{ env.SOURCE_INPUT }}
           SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
-          FAILED_STEP: ${{ steps.before.outcome == 'failure' && 'Active release capture failed' || steps.snapshot.outcome == 'failure' && 'Snapshot resolution failed' || steps.download.outcome == 'failure' && 'Gold snapshot download or validation failed' || steps.stage.outcome == 'failure' && 'Release staging failed' || steps.compare.outcome == 'failure' && 'Active release comparison failed' || steps.deploy.outcome == 'failure' && 'Deployment failed' || steps.verify.outcome == 'failure' && 'Hosted verification failed' || steps.rollback.outcome == 'failure' && 'Rollback or restoration failed' || steps.after.outcome == 'failure' && 'Active release observation failed' || job.status != 'success' && 'Publication did not complete' || '' }}
+          FAILED_STEP: ${{ steps.before.outcome == 'failure' && 'Active release capture failed' || steps.snapshot.outcome == 'failure' && 'Snapshot resolution failed' || steps.download.outcome == 'failure' && 'Gold snapshot download or validation failed' || steps.stage.outcome == 'failure' && 'Release staging failed' || steps.preflight_checks.outcome == 'failure' && 'Preflight integrity or deterministic restaging failed' || steps.compare.outcome == 'failure' && 'Active release comparison failed' || steps.deploy.outcome == 'failure' && 'Deployment failed' || steps.verify.outcome == 'failure' && 'Hosted verification failed' || steps.rollback.outcome == 'failure' && 'Rollback or restoration failed' || steps.after.outcome == 'failure' && 'Active release observation failed' || job.status != 'success' && 'Publication did not complete' || '' }}
         run: |
           export RECORD_PATH="$RUNNER_TEMP/publication-record.json"
           echo "PUBLICATION_RECORD=$RECORD_PATH" >> "$GITHUB_ENV"
