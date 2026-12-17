@@ -48,6 +48,8 @@ AFTER = {
 
 def stage_env(base):
     return {
+        # Publication fixtures must not inherit a workflow operation such as DEV_OPERATION=validate.
+        "DEV_OPERATION": "publish",
         "BASE_ROOT": str(base),
         "SNAPSHOT_ID": STAGE["snapshot_id"],
         "WEB_DEPLOYMENT": "19d031e9-e415-4d5e-b459-cf5a93a8745e",
@@ -68,7 +70,7 @@ class WriteRecordTest(unittest.TestCase):
             (base / "stage-report.json").write_text(json.dumps(STAGE))
             (base / "active-before.json").write_text(json.dumps(BEFORE))
             (base / "active-after.json").write_text(json.dumps(AFTER))
-            with mock.patch.dict(os.environ, stage_env(base)):
+            with mock.patch.dict(os.environ, stage_env(base), clear=True):
                 entry = write_record.build_entry()
         self.assertEqual(entry["environment"], "dev")
         self.assertEqual(entry["snapshot_id"], STAGE["snapshot_id"])
@@ -104,7 +106,7 @@ class WriteRecordTest(unittest.TestCase):
                 (base / name).write_text(json.dumps(AFTER))
             env = stage_env(base)
             env.update(SKIP_UNCHANGED="true", WEB_DEPLOYMENT="", DEPLOY_START="", DEPLOY_END="")
-            with mock.patch.dict(os.environ, env):
+            with mock.patch.dict(os.environ, env, clear=True):
                 entry = write_record.build_entry()
         self.assertEqual(entry["result"], "skipped_unchanged")
         self.assertEqual(entry["active_release"], AFTER)
@@ -118,11 +120,42 @@ class WriteRecordTest(unittest.TestCase):
             env["VERIFY_OK"] = "false"
             env["WEB_DEPLOYMENT"] = ""
             env["FAILED_STEP"] = "Gold snapshot download or validation failed"
-            with mock.patch.dict(os.environ, env):
+            with mock.patch.dict(os.environ, env, clear=True):
                 entry = write_record.build_entry()
         self.assertEqual(entry["validation"], "failed")
         self.assertEqual(entry["failure"], env["FAILED_STEP"])
         self.assertIn("Failed", summary(entry))
+
+    def test_publication_fixture_ignores_inherited_validate_operation(self):
+        # Regression for run 49945418675: the workflow exports DEV_OPERATION=validate
+        # globally, which must not leak into publication-record tests.
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / "stage-report.json").write_text(json.dumps(STAGE))
+            (base / "active-before.json").write_text(json.dumps(BEFORE))
+            (base / "active-after.json").write_text(json.dumps(AFTER))
+            with mock.patch.dict(os.environ, {"DEV_OPERATION": "validate"}):
+                self.assertEqual(os.environ["DEV_OPERATION"], "validate")
+                with mock.patch.dict(os.environ, stage_env(base), clear=True):
+                    self.assertEqual(os.environ["DEV_OPERATION"], "publish")
+                    entry = write_record.build_entry()
+        self.assertEqual(entry["operation"], "publish")
+        self.assertEqual(entry["result"], "deployed")
+
+    def test_validate_operation_records_validated_result(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / "stage-report.json").write_text(json.dumps(STAGE))
+            for name in ("active-before.json", "active-after.json"):
+                (base / name).write_text(json.dumps(BEFORE))
+            env = stage_env(base)
+            env.update(DEV_OPERATION="validate", WEB_DEPLOYMENT="", DEPLOY_START="", DEPLOY_END="")
+            with mock.patch.dict(os.environ, env, clear=True):
+                entry = write_record.build_entry()
+        self.assertEqual(entry["operation"], "validate")
+        self.assertEqual(entry["result"], "validated")
+        self.assertIsNone(entry["failure"])
+        self.assertIn("Validated · no deployment performed", summary(entry))
 
     def test_controlled_failure_requires_the_same_observed_release(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -133,7 +166,7 @@ class WriteRecordTest(unittest.TestCase):
             after.write_text(json.dumps(BEFORE))
             env = stage_env(base)
             env.update(DEV_OPERATION="fail-stage", EXPECTED_FAILURE="true", FAILED_STEP="Release staging failed")
-            with mock.patch.dict(os.environ, env):
+            with mock.patch.dict(os.environ, env, clear=True):
                 entry = write_record.build_entry()
                 after.write_text(json.dumps(AFTER))
                 changed = write_record.build_entry()

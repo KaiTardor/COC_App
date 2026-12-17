@@ -92,6 +92,7 @@ jobs:
         if: inputs.operation != 'rollback-restore' && inputs.operation != 'fail-before'
         run: npm run build --prefix web/frontend
       - name: Install browser and run lightweight suites
+        id: lightweight
         if: inputs.operation == 'validate' || (inputs.operation == 'publish' && inputs.watch_browser)
         run: |
           python -m unittest discover -s tests
@@ -247,7 +248,7 @@ jobs:
           SKIP_UNCHANGED: ${{ steps.compare.outputs.unchanged }}
           REQUESTED_SOURCE: ${{ inputs.operation == 'fail-before' && '20991231T235959Z-00000000' || inputs.source }}
           SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
-          FAILED_STEP: ${{ steps.before.outcome == 'failure' && 'Rollback target capture failed' || steps.snapshot.outcome == 'failure' && 'Snapshot resolution failed' || steps.download.outcome == 'failure' && 'Gold snapshot download or validation failed' || steps.stage.outcome == 'failure' && 'Release staging failed' || steps.integration.outcome == 'failure' && 'Validation or deterministic restaging failed' || steps.compare.outcome == 'failure' && 'Active release comparison failed' || steps.deploy.outcome == 'failure' && 'Deployment or browser transition failed' || steps.verify.outcome == 'failure' && 'Hosted verification failed' || steps.rollback.outcome == 'failure' && 'DEV rollback or restoration failed' || steps.after.outcome == 'failure' && 'Active release observation failed' || job.status != 'success' && 'Publication did not complete' || '' }}
+          FAILED_STEP: ${{ steps.lightweight.outcome == 'failure' && 'Lightweight test suites failed' || steps.before.outcome == 'failure' && 'Rollback target capture failed' || steps.snapshot.outcome == 'failure' && 'Snapshot resolution failed' || steps.download.outcome == 'failure' && 'Gold snapshot download or validation failed' || steps.stage.outcome == 'failure' && 'Release staging failed' || steps.integration.outcome == 'failure' && 'Validation or deterministic restaging failed' || steps.compare.outcome == 'failure' && 'Active release comparison failed' || steps.deploy.outcome == 'failure' && 'Deployment or browser transition failed' || steps.verify.outcome == 'failure' && 'Hosted verification failed' || steps.rollback.outcome == 'failure' && 'DEV rollback or restoration failed' || steps.after.outcome == 'failure' && 'Active release observation failed' || job.status != 'success' && 'Publication did not complete' || '' }}
         run: |
           export RECORD_PATH="$RUNNER_TEMP/publication-record.json"
           echo "PUBLICATION_RECORD=$RECORD_PATH" >> "$GITHUB_ENV"
