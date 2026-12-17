@@ -213,22 +213,26 @@ class LocalAssets:
 
 
 def stage_release(current, previous, dist, output, gold_root, activate, retain_frontend, limits, *,
-                  local_pro=False, live=None):
+                  local_pro=False, live=None, catalog=None, environment=None):
     snapshots = [current, *([previous] if previous else [])]
     reports = [load(source / "report.json") for source in snapshots]
-    catalog, environment = ("pro_coc", "local-pro") if local_pro else ("dev_coc", "dev")
+    if local_pro:
+        catalog, environment = "pro_coc", "local-pro"
+    else:
+        catalog = catalog or "dev_coc"
+        environment = environment or "dev"
     if any(report["catalog"] != catalog for report in reports):
         raise ValueError(f"Only verified {catalog} artifacts may enter this stage")
     ids = [r["snapshot_id"] for r in reports]
     if (activate or ids[0]) not in ids or not all(re.fullmatch(SNAPSHOT, key) for key in ids):
-        raise ValueError("Requested snapshot is not in the DEV retention set")
+        raise ValueError("Requested snapshot is not in the retention set")
     if output.exists():
         raise FileExistsError(output)
     if live and retain_frontend:
         raise ValueError("Choose only one retained asset source")
     retained_source = live or (LocalAssets(retain_frontend) if retain_frontend else None)
     output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".clan-dev-release-", dir=output.parent) as temp:
+    with tempfile.TemporaryDirectory(prefix=f".clan-{environment}-release-", dir=output.parent) as temp:
         site = Path(temp) / "site"
         data_stats = package(current, previous, site, gold_root)
         paths = {f"blobs/{path.name}": path for path in (site / "blobs").iterdir()}
@@ -294,22 +298,25 @@ if __name__ == "__main__":
     parser.add_argument("--activate")
     parser.add_argument("--dist", type=Path, required=True)
     parser.add_argument("--retain-frontend", type=Path)
-    parser.add_argument("--retain-live", type=Path, help="Captured active DEV publication evidence")
+    parser.add_argument("--retain-live", type=Path, help="Captured active publication evidence")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--gold-root", type=Path, default=Path("data/snapshots-dev"))
     parser.add_argument("--limit", type=int, default=LIMIT)
     parser.add_argument("--warn", type=float, default=80)
     parser.add_argument("--critical", type=float, default=90)
-    parser.add_argument("--local-pro", action="store_true", help="Prepare a local PRO capacity package, never a DEV release")
+    parser.add_argument("--local-pro", action="store_true", help="Prepare a local PRO capacity package, never a deployed release")
+    parser.add_argument("--catalog", default=None, help="Gold catalog guard (default: dev_coc, or pro_coc for --local-pro)")
+    parser.add_argument("--environment", default=None, help="Release environment label (default: dev, or local-pro for --local-pro)")
     options = parser.parse_args()
     live = None
     if options.retain_live:
         if options.local_pro:
-            parser.error("--retain-live is DEV-only")
+            parser.error("--retain-live is not used for local PRO capacity packages")
         from .ci.live_dev import LiveAssets
         live = LiveAssets(load(options.retain_live))
     result = stage_release(options.current, options.previous, options.dist, options.out, options.gold_root,
                             options.activate, options.retain_frontend,
                             {"limit": options.limit, "warn": options.warn, "critical": options.critical},
-                            local_pro=options.local_pro, live=live)
+                            local_pro=options.local_pro, live=live,
+                            catalog=options.catalog, environment=options.environment)
     print(json.dumps(result, indent=2))

@@ -2,7 +2,7 @@
 # Verify the deployed pointer, retained manifests, and representative data.
 set -euo pipefail
 : "${DEV_STAGE:?}" "${SNAPSHOT_ID:?}"
-ORIGIN=https://clanreport-web-dev.clanreport.workers.dev
+ORIGIN="${PUBLIC_ORIGIN:-https://clanreport-web-dev.clanreport.workers.dev}"
 ENTRY=$(sed -n 's/.*src="\(\/assets\/index-[^"]*\.js\)".*/\1/p' "$DEV_STAGE/index.html")
 [ -n "$ENTRY" ] || { echo "No entry asset"; exit 1; }
 compare() {
@@ -26,8 +26,8 @@ for attempt in $(seq 1 12); do
     echo "VERIFY_OK=true" >> "${GITHUB_OUTPUT:-/dev/null}"
     exit 0
   fi
-  echo "Waiting for hosted DEV release (attempt $attempt)"
+  echo "Waiting for hosted release (attempt $attempt)"
   sleep 10
 done
-echo "Hosted DEV release did not match the stage" >&2
+echo "Hosted release did not match the stage" >&2
 exit 1

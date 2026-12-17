@@ -174,6 +174,33 @@ class WriteRecordTest(unittest.TestCase):
         self.assertEqual(entry["expected_failure"], "Release staging failed")
         self.assertEqual(changed["result"], "failed")
 
+    def test_rollback_restore_distinguishes_destination_from_original(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            rolled_back = {"snapshot_id": STAGE["snapshot_id"], "web_deployment": BEFORE["web_deployment"],
+                           "manifest_sha256": BEFORE["manifest_sha256"], "release_identity": BEFORE["release_identity"]}
+            restored = AFTER
+            (base / "active-before.json").write_text(json.dumps(AFTER))
+            (base / "active-after.json").write_text(json.dumps(AFTER))
+            (base / "rollback-trial.json").write_text(json.dumps({
+                "before": AFTER, "rollback_target": rolled_back, "rolled_back": rolled_back, "restored": restored,
+            }))
+            env = stage_env(base)
+            env.update(OPERATION="rollback-restore", ENVIRONMENT="pro", CATALOG="pro_coc",
+                       WEB_DEPLOYMENT="", DEPLOY_START="", DEPLOY_END="")
+            env.pop("DEV_OPERATION", None)
+            with mock.patch.dict(os.environ, env, clear=True):
+                entry = write_record.build_entry()
+        self.assertEqual(entry["result"], "rolled_back_restored")
+        self.assertEqual(entry["environment"], "pro")
+        self.assertEqual(entry["catalog"], "pro_coc")
+        self.assertEqual(entry["rollback_destination"]["web_deployment"], rolled_back["web_deployment"])
+        self.assertEqual(entry["original_release"]["web_deployment"], restored["web_deployment"])
+        self.assertNotEqual(entry["rollback_destination"]["web_deployment"], entry["original_release"]["web_deployment"])
+        text = summary(entry)
+        self.assertIn("Rollback destination", text)
+        self.assertIn("Original / restored release", text)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -90,8 +90,9 @@ def summary(entry):
         "skipped_unchanged": "Skipped · desired release already active",
         "deployed": "Deployed",
         "validated": "Validated · no deployment performed",
+        "preflight": "Preflight passed · no deployment performed",
         "controlled_failure": "Controlled failure verified · active release unchanged",
-        "rolled_back_restored": "DEV rollback and restoration verified",
+        "rolled_back_restored": "Rollback and restoration verified",
     }.get(entry.get("result"), "Succeeded")
     lines = [
         f"## Web publication · {entry.get('environment', 'unknown')}",
@@ -101,6 +102,9 @@ def summary(entry):
         "| Field | Value |",
         "|---|---|",
     ]
+    rollback_target = entry.get("rollback_target")
+    rollback_destination = entry.get("rollback_destination")
+    original_release = entry.get("original_release")
     rows = [
         ("Git commit", entry.get("git_commit")),
         ("Actions run", f"#{entry['actions_run_id']}" if entry.get("actions_run_id") else None),
@@ -113,7 +117,9 @@ def summary(entry):
         ("Snapshot published", entry.get("snapshot_published_at")),
         ("Deployment", f"`{entry['web_deployment']}`" if entry.get("web_deployment") else None),
         ("Web published", entry.get("web_published_at")),
-        ("Rollback target", _rollback_text(entry.get("rollback_target"))),
+        ("Rollback target (previous active)", _rollback_text(rollback_target)),
+        ("Rollback destination", _rollback_text(rollback_destination)),
+        ("Original / restored release", _rollback_text(original_release) if original_release != rollback_target or rollback_destination else None),
         ("Observed active release", _rollback_text(entry.get("active_release"))),
         ("Controlled failure", entry.get("expected_failure")),
         ("Desired release SHA-256", entry.get("desired_release_identity")),

@@ -42,7 +42,7 @@ def build_entry():
     else:
         deployment_seconds = None
 
-    operation = env("DEV_OPERATION", "publish")
+    operation = env("OPERATION", env("DEV_OPERATION", "publish"))
     failed = env("FAILED_STEP") or None
     expected_failure = None
     result = "skipped_unchanged" if skipped else "deployed"
@@ -51,9 +51,15 @@ def build_entry():
         verify_ok and stage and before and after and unchanged(stage, after)
         and expected_version == after["web_deployment"]
     )
+    rollback_destination = None
+    original_release = before
     if operation == "validate":
         verified = verify_ok and stage and before and before == after
         result = "validated"
+    elif operation == "preflight":
+        verified = bool(stage) and verify_ok
+        result = "preflight"
+        after = after or before
     elif operation in ("fail-before", "fail-stage"):
         expected_step = {"fail-before": "Gold snapshot download or validation failed",
                          "fail-stage": "Release staging failed"}[operation]
@@ -63,12 +69,18 @@ def build_entry():
         result = "controlled_failure"
     elif operation == "rollback-restore":
         trial = read_evidence(base / "rollback-trial.json") or {}
-        verified = before and before == after == trial.get("restored") and trial.get("rolled_back")
+        rollback_destination = trial.get("rolled_back") or trial.get("rollback_target")
+        original_release = trial.get("restored") or before
+        verified = before and before == after == original_release and rollback_destination
         result = "rolled_back_restored"
+    elif operation == "bootstrap":
+        expected_version = deployment
+        verified = verify_ok and stage and after and unchanged(stage, after) and expected_version == (after or {}).get("web_deployment")
+        result = "deployed"
     if not failed and not verified:
         failed = "Publication evidence incomplete or active release did not match"
     entry = {
-        "environment": "dev",
+        "environment": env("ENVIRONMENT", "dev"),
         "operation": operation,
         "requested_source": env("REQUESTED_SOURCE") or None,
         "requested_snapshot": env("SNAPSHOT_ID") or None,
@@ -83,6 +95,7 @@ def build_entry():
         "validation": "failed" if failed else {
             "controlled_failure": "Expected failure and unchanged active release verified",
             "validated": "Deterministic restaging, integration, and unchanged active release verified",
+            "preflight": "Staging and capacity preflight passed; no deployment performed",
             "rolled_back_restored": "Hosted rollback and restoration verified",
         }.get(result, "Staged release and hosted checks passed"),
         "failure": failed,
@@ -105,6 +118,8 @@ def build_entry():
     entry["raw_bytes"] = stage.get("raw")
     entry["retained_snapshots"] = stage.get("retained", [])
     entry["rollback_target"] = before
+    entry["rollback_destination"] = rollback_destination
+    entry["original_release"] = original_release
     entry["web_published_at"] = (
         datetime.fromtimestamp(int(end), timezone.utc).isoformat() if deployment and end else None
     )

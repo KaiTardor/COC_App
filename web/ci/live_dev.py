@@ -14,9 +14,13 @@ from uuid import UUID
 from web.dev_release import ASSET_LIMIT, BUNDLE, CONFIG, HASH, PUBLIC, SNAPSHOT, VERSION, canonical, load
 from web.ops import unchanged
 
-ORIGIN = "https://clanreport-web-dev.clanreport.workers.dev"
+import os
+ORIGIN = os.environ.get("PUBLIC_ORIGIN", "https://clanreport-web-dev.clanreport.workers.dev")
 WRANGLER = ("npx", "--yes", "wrangler@4.173.1")
-RELEASE_MESSAGE = "DEV release sha256:"
+RELEASE_MESSAGE_PREFIX = os.environ.get("RELEASE_MESSAGE_PREFIX", "DEV release sha256:")
+# Backward-compatible alias
+RELEASE_MESSAGE = RELEASE_MESSAGE_PREFIX
+WRANGLER_CONFIG = Path(os.environ.get("WRANGLER_CONFIG", str(CONFIG)))
 ASSET_REFERENCE = re.compile(
     rb"(?:[A-Za-z0-9_-]+-[A-Za-z0-9_-]+\.(?:js|css)|silkscreen-latin-[A-Za-z0-9_-]+\.woff2"
     rb"|silkscreen-OFL-[A-Za-z0-9_-]+\.txt)(?![A-Za-z0-9_.-])"
@@ -96,7 +100,7 @@ def observe():
     if hashlib.sha256(data).hexdigest() != pointer["sha256"] or active_version() != version:
         raise ValueError("Active DEV release changed or did not match its pointer")
     message = (details.get("annotations") or {}).get("workers/message") or ""
-    match = re.fullmatch(RELEASE_MESSAGE + f"({HASH})", message)
+    match = re.fullmatch(re.escape(RELEASE_MESSAGE_PREFIX) + f"({HASH})", message)
     return {
         "snapshot_id": identifier, "web_deployment": version, "manifest_sha256": pointer["sha256"],
         "release_identity": match[1] if match else None,

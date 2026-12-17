@@ -8,13 +8,13 @@ from pathlib import Path
 from time import monotonic, sleep
 from uuid import UUID
 
-from web.ci.live_dev import WRANGLER, active_version, fetch, hosted_manifest, observe
-from web.dev_release import CONFIG, HASH, SNAPSHOT, canonical, load
+from web.ci.live_dev import WRANGLER, WRANGLER_CONFIG, active_version, fetch, hosted_manifest, observe
+from web.dev_release import HASH, SNAPSHOT, canonical, load
 
 
 def activate(version):
-    subprocess.run([*WRANGLER, "rollback", version, "--yes", "--config", str(CONFIG),
-                    "--message", "Approved DEV rollback and restoration trial"], check=True, timeout=120)
+    subprocess.run([*WRANGLER, "rollback", version, "--yes", "--config", str(WRANGLER_CONFIG),
+                    "--message", os.environ.get("ROLLBACK_MESSAGE", "Approved DEV rollback and restoration trial")], check=True, timeout=120)
 
 
 def verify(expected):
@@ -27,9 +27,9 @@ def verify(expected):
                 fetch(f"blobs/{manifest['global']}.json")
                 return current
         except (OSError, ValueError, subprocess.SubprocessError) as error:
-            print(f"Waiting for DEV verification: {type(error).__name__}", flush=True)
+            print(f"Waiting for verification: {type(error).__name__}", flush=True)
         sleep(5)
-    raise RuntimeError(f"DEV did not converge to Worker {expected['web_deployment']}")
+    raise RuntimeError(f"Release did not converge to Worker {expected['web_deployment']}")
 
 
 def trial(original, target, evidence):
@@ -45,15 +45,17 @@ def trial(original, target, evidence):
         if active == target["web_deployment"]:
             activate(original["web_deployment"])
         elif active != original["web_deployment"]:
-            raise RuntimeError(f"Unexpected active DEV version {active}; restoration needs operator review")
+            raise RuntimeError(f"Unexpected active version {active}; restoration needs operator review")
         evidence["restored"] = verify(original)
 
 
 if __name__ == "__main__":
+    expected_workflow = os.environ.get("EXPECTED_WORKFLOW", "web-publication-dev")
+    expected_ref = os.environ.get("EXPECTED_REF", "refs/heads/experiment/web-serving-poc")
     if (os.environ.get("GITHUB_ACTIONS"), os.environ.get("GITHUB_REF"), os.environ.get("GITHUB_WORKFLOW")) != (
-        "true", "refs/heads/experiment/web-serving-poc", "web-publication-dev"
+        "true", expected_ref, expected_workflow
     ):
-        raise SystemExit("DEV rollback requires the protected web-publication-dev workflow")
+        raise SystemExit(f"Rollback requires the protected {expected_workflow} workflow on {expected_ref}")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", required=True, type=UUID)
     parser.add_argument("--snapshot", required=True)
@@ -74,5 +76,5 @@ if __name__ == "__main__":
     finally:
         args.output.write_bytes(canonical(evidence))
         with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as summary:
-            print("### DEV rollback and restoration\n\n```json\n"
+            print("### Rollback and restoration\n\n```json\n"
                   + canonical(evidence).decode() + "\n```", file=summary)
