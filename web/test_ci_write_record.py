@@ -201,6 +201,46 @@ class WriteRecordTest(unittest.TestCase):
         self.assertIn("Rollback destination", text)
         self.assertIn("Original / restored release", text)
 
+    def test_bootstrap_records_deployed_release_when_observed_after(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / "stage-report.json").write_text(json.dumps(STAGE))
+            (base / "active-before.json").write_text(json.dumps({
+                "snapshot_id": None, "web_deployment": None,
+                "manifest_sha256": None, "release_identity": None,
+            }))
+            (base / "active-after.json").write_text(json.dumps(AFTER))
+            env = stage_env(base)
+            env.update(OPERATION="bootstrap", ENVIRONMENT="pro", CATALOG="pro_coc")
+            env.pop("DEV_OPERATION", None)
+            with mock.patch.dict(os.environ, env, clear=True):
+                entry = write_record.build_entry()
+        self.assertEqual(entry["operation"], "bootstrap")
+        self.assertEqual(entry["result"], "deployed")
+        self.assertIsNone(entry["failure"])
+        self.assertEqual(entry["web_deployment"], AFTER["web_deployment"])
+        self.assertEqual(entry["active_release"]["manifest_sha256"], AFTER["manifest_sha256"])
+        self.assertEqual(entry["rollback_target"]["web_deployment"], None)
+
+    def test_bootstrap_fails_when_post_deploy_observation_missing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / "stage-report.json").write_text(json.dumps(STAGE))
+            (base / "active-before.json").write_text(json.dumps({
+                "snapshot_id": None, "web_deployment": None,
+                "manifest_sha256": None, "release_identity": None,
+            }))
+            # active-after.json intentionally missing: observe step did not run.
+            env = stage_env(base)
+            env.update(OPERATION="bootstrap", ENVIRONMENT="pro", CATALOG="pro_coc")
+            env.pop("DEV_OPERATION", None)
+            with mock.patch.dict(os.environ, env, clear=True):
+                entry = write_record.build_entry()
+        self.assertEqual(entry["operation"], "bootstrap")
+        self.assertEqual(entry["result"], "failed")
+        self.assertEqual(entry["failure"], "Publication evidence incomplete or active release did not match")
+
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -235,7 +235,7 @@ jobs:
             --manifest-sha256 "$ROLLBACK_MANIFEST" --before "$ACTIVE_RELEASE" --output "$BASE_ROOT/rollback-trial.json"
       - name: Observe the resulting PRO release
         id: after
-        if: always() && steps.before.outcome == 'success'
+        if: always() && (steps.before.outcome == 'success' || (env.OPERATION == 'bootstrap' && steps.deploy.outcome == 'success'))
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
