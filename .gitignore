@@ -226,3 +226,6 @@ __marimo__/
 # Local data and credentials
 /data/
 /.env
+
+# Node
+node_modules/

@@ -1,0 +1,24 @@
+/*
+  X-Robots-Tag: noindex, nofollow, noarchive
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+
+/current.json
+  ! Cache-Control
+  Cache-Control: public, max-age=0, must-revalidate
+
+/versions/*
+  ! Cache-Control
+  Cache-Control: public, max-age=0, must-revalidate
+
+/frontend-assets.json
+  ! Cache-Control
+  Cache-Control: public, max-age=0, must-revalidate
+
+/blobs/*
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+
+/assets/*
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable

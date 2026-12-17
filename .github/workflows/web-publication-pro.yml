@@ -1,0 +1,284 @@
+name: web-publication-pro
+# PRO publication workflow. Manual approval is required through the
+# cloudflare-pro environment. The first deployment uses the explicit
+# bootstrap operation.
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Explicit target
+        type: choice
+        options: [pro]
+        default: pro
+      source:
+        description: '"latest" or a pinned snapshot ID'
+        default: latest
+      operation:
+        description: PRO operation
+        type: choice
+        options: [preflight, bootstrap, publish, rollback-restore]
+        default: preflight
+      rollback_version:
+        description: Captured PRO rollback Worker version (required for rollback-restore)
+        default: ''
+      rollback_snapshot:
+        description: Captured PRO rollback snapshot ID
+        default: ''
+      rollback_manifest:
+        description: Captured PRO rollback manifest SHA-256
+        default: ''
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: web-publication-pro
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    # Deploy/bootstrap/rollback are main-only. Preflight may run on the
+    # working branch so capacity can be measured before the first merge.
+    if: >-
+      github.ref == 'refs/heads/main' ||
+      (github.ref == 'refs/heads/experiment/web-serving-poc' && inputs.operation == 'preflight')
+    runs-on: ubuntu-latest
+    environment: cloudflare-pro
+    timeout-minutes: 60
+    env:
+      WRANGLER_SEND_METRICS: 'false'
+      WRANGLER_HIDE_BANNER: 'true'
+      ENVIRONMENT: pro
+      CATALOG: pro_coc
+      WORKER: clanreport-web
+      PUBLIC_ORIGIN: https://clanreport-web.clanreport.workers.dev
+      WRANGLER_CONFIG: web/cloudflare/wrangler.pro.jsonc
+      RELEASE_MESSAGE_PREFIX: 'PRO release sha256:'
+      ROLLBACK_MESSAGE: 'Approved PRO rollback and restoration'
+      EXPECTED_WORKFLOW: web-publication-pro
+      EXPECTED_REF: refs/heads/main
+      OPERATION: ${{ inputs.operation || 'publish' }}
+      SOURCE_INPUT: ${{ inputs.source || github.event.client_payload.snapshot_id || 'latest' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12.16"
+          cache: pip
+          cache-dependency-path: web/ci/requirements.txt
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "22.23.5"
+          cache: npm
+          cache-dependency-path: web/frontend/package-lock.json
+      - name: Explicit environment guard
+        env:
+          TARGET: ${{ inputs.environment || 'pro' }}
+        run: |
+          python -m web.ops check-env "$TARGET" \
+            --catalog "$CATALOG" --worker "$WORKER"
+      - name: Prepare directories
+        run: |
+          df -h "$RUNNER_TEMP"
+          available=$(df -B1 --output=avail "$RUNNER_TEMP" | tail -1)
+          if [[ "$OPERATION" != rollback-restore && "$available" -lt $((7 * 1024**3)) ]]; then
+            echo "Need at least 7 GiB of free runner disk before staging PRO"
+            exit 1
+          fi
+          work=$(mktemp -d "$RUNNER_TEMP/clanreport-pro.XXXXXXXX")
+          echo "BASE_ROOT=$work" >> "$GITHUB_ENV"
+          echo "ACTIVE_RELEASE=$work/active-before.json" >> "$GITHUB_ENV"
+          echo "DEV_STAGE=$work/stage" >> "$GITHUB_ENV"
+          echo "GOLD_ROOT=$work/gold" >> "$GITHUB_ENV"
+          mkdir "$work/gold"
+      - name: Install
+        run: |
+          python -m pip install -r web/ci/requirements.txt
+          if [[ "$OPERATION" != rollback-restore ]]; then
+            npm ci --prefix web/frontend
+          fi
+      - name: Build frontend
+        if: env.OPERATION != 'rollback-restore'
+        run: npm run build --prefix web/frontend
+      - name: Capture the active PRO release and rollback target
+        id: before
+        if: env.OPERATION != 'bootstrap' && env.OPERATION != 'preflight'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: python -m web.ci.live_dev "$ACTIVE_RELEASE"
+      - name: Record bootstrap/preflight state
+        id: bootstrap_state
+        if: env.OPERATION == 'bootstrap' || env.OPERATION == 'preflight'
+        run: |
+          printf '{"snapshot_id":null,"web_deployment":null,"manifest_sha256":null,"release_identity":null}\n' > "$ACTIVE_RELEASE"
+          echo "No active PRO release captured ($OPERATION)."
+      - name: Resolve the requested PRO snapshot
+        id: snapshot
+        if: env.OPERATION != 'rollback-restore'
+        env:
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+          SOURCE: ${{ env.SOURCE_INPUT }}
+          ACTIVE_RELEASE: ${{ env.ACTIVE_RELEASE }}
+        run: |
+          active_arg=()
+          if [[ "$OPERATION" != bootstrap && -s "$ACTIVE_RELEASE" ]] && python3 -c "import json,sys; d=json.load(open('$ACTIVE_RELEASE')); sys.exit(0 if d.get('snapshot_id') else 1)"; then
+            active_arg=(--active "$ACTIVE_RELEASE")
+          fi
+          python -m web.ci.resolve_snapshot "${active_arg[@]}" --source "$SOURCE"
+      - name: Download validated PRO snapshot(s)
+        id: download
+        if: env.OPERATION != 'rollback-restore'
+        env:
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
+          PREVIOUS_ID: ${{ steps.snapshot.outputs.previous }}
+          GOLD_PUBLISHED_AT: ${{ steps.snapshot.outputs.published_at }}
+        run: |
+          echo "PREVIOUS_ID=$PREVIOUS_ID" >> "$GITHUB_ENV"
+          python - <<'PY'
+          import os
+          from databricks.sdk import WorkspaceClient
+          from serving.download_snapshot import download_snapshot
+          from pathlib import Path
+          root = Path(os.environ["GOLD_ROOT"])
+          client = WorkspaceClient()
+          requested = os.environ['SNAPSHOT_ID']
+          catalog = os.environ['CATALOG']
+          for name in (requested, os.environ['PREVIOUS_ID']):
+              published_at = (os.environ['GOLD_PUBLISHED_AT'] or None) if name == requested else None
+              download_snapshot(name, root=root, client=client, catalog=catalog, published_at=published_at)
+              print('downloaded', name)
+          PY
+      - name: Stage the complete PRO release
+        id: stage
+        if: env.OPERATION != 'rollback-restore'
+        env:
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
+          PREVIOUS_ID: ${{ env.PREVIOUS_ID }}
+        run: |
+          if [[ "$OPERATION" == bootstrap ]]; then
+            unset ACTIVE_RELEASE
+          fi
+          if [[ "$OPERATION" == preflight ]] && ! python3 -c "import json; d=json.load(open('$ACTIVE_RELEASE')); raise SystemExit(0 if d.get('snapshot_id') else 1)" 2>/dev/null; then
+            unset ACTIVE_RELEASE
+          fi
+          bash web/ci/stage_dev.sh
+      - name: Verify numerical integrity and deterministic restaging
+        id: preflight_checks
+        if: env.OPERATION == 'preflight'
+        env:
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
+        run: |
+          python -m web.v3_oracle "$GOLD_ROOT/$SNAPSHOT_ID" "$BASE_ROOT/rankings.json"
+          python -m web.verify_public_views "$GOLD_ROOT/$SNAPSHOT_ID" "$BASE_ROOT/v6-$SNAPSHOT_ID" "$BASE_ROOT/views.json" > "$BASE_ROOT/views-check.log"
+          mv -- "$BASE_ROOT/stage-report.json" "$BASE_ROOT/first-stage-report.json"
+          rm -r -- "$DEV_STAGE" "$BASE_ROOT/v6-$SNAPSHOT_ID" "$BASE_ROOT/v6-$PREVIOUS_ID"
+          export ACTIVE_RELEASE=""
+          PYTHONHASHSEED=97 bash web/ci/stage_dev.sh > "$BASE_ROOT/repeat-build.log"
+          python - "$BASE_ROOT" <<'PY'
+          import sys
+          from pathlib import Path
+          from web.dev_release import load
+          root = Path(sys.argv[1])
+          first, second = (load(root / name) for name in ("first-stage-report.json", "stage-report.json"))
+          for field in ("release_identity", "manifest_sha256", "paths", "raw", "retained"):
+              if first[field] != second[field]:
+                  raise SystemExit(f"Determinism failed for {field}: {first[field]} != {second[field]}")
+          print(f"Independent restage matched all {first['paths']} paths: {first['release_identity']}")
+          print(f"Active manifest SHA-256: {first['manifest_sha256']}")
+          PY
+      - name: Compare desired and active PRO release identities
+        id: compare
+        if: env.OPERATION == 'publish'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          python -m web.ci.live_dev "$BASE_ROOT/active-checked.json" --before "$ACTIVE_RELEASE" \
+            --stage-report "$BASE_ROOT/stage-report.json" --github-output "$GITHUB_OUTPUT"
+      - name: Deploy the validated PRO stage
+        id: deploy
+        if: (env.OPERATION == 'bootstrap') || (env.OPERATION == 'publish' && steps.compare.outputs.unchanged == 'false')
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
+        run: bash web/ci/deploy_dev.sh
+      - name: Verify the hosted PRO release
+        id: verify
+        if: env.OPERATION == 'preflight' || env.OPERATION == 'publish' || env.OPERATION == 'bootstrap'
+        env:
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
+        run: |
+          if [[ "$OPERATION" == preflight ]]; then
+            echo "VERIFY_OK=true" >> "${GITHUB_OUTPUT:-/dev/null}"
+            echo "Preflight staged, measured, and deterministically restaged; no deployment performed."
+            exit 0
+          fi
+          bash web/ci/verify_dev.sh
+      - name: Exercise actual PRO rollback and restoration
+        id: rollback
+        if: env.OPERATION == 'rollback-restore'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          ROLLBACK_VERSION: ${{ inputs.rollback_version }}
+          ROLLBACK_SNAPSHOT: ${{ inputs.rollback_snapshot }}
+          ROLLBACK_MANIFEST: ${{ inputs.rollback_manifest }}
+        run: |
+          python -m web.ci.rollback_dev --version "$ROLLBACK_VERSION" --snapshot "$ROLLBACK_SNAPSHOT" \
+            --manifest-sha256 "$ROLLBACK_MANIFEST" --before "$ACTIVE_RELEASE" --output "$BASE_ROOT/rollback-trial.json"
+      - name: Observe the resulting PRO release
+        id: after
+        if: always() && steps.before.outcome == 'success'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: python -m web.ci.live_dev "$BASE_ROOT/active-after.json" 
+      - name: Collect operational record
+        id: record
+        if: always()
+        env:
+          WEB_DEPLOYMENT: ${{ steps.deploy.outputs.web_deployment }}
+          VERIFY_OK: ${{ steps.verify.outputs.VERIFY_OK }}
+          SKIP_UNCHANGED: ${{ steps.compare.outputs.unchanged }}
+          REQUESTED_SOURCE: ${{ env.SOURCE_INPUT }}
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
+          FAILED_STEP: ${{ steps.before.outcome == 'failure' && 'Active release capture failed' || steps.snapshot.outcome == 'failure' && 'Snapshot resolution failed' || steps.download.outcome == 'failure' && 'Gold snapshot download or validation failed' || steps.stage.outcome == 'failure' && 'Release staging failed' || steps.preflight_checks.outcome == 'failure' && 'Preflight integrity or deterministic restaging failed' || steps.compare.outcome == 'failure' && 'Active release comparison failed' || steps.deploy.outcome == 'failure' && 'Deployment failed' || steps.verify.outcome == 'failure' && 'Hosted verification failed' || steps.rollback.outcome == 'failure' && 'Rollback or restoration failed' || steps.after.outcome == 'failure' && 'Active release observation failed' || job.status != 'success' && 'Publication did not complete' || '' }}
+        run: |
+          export RECORD_PATH="$RUNNER_TEMP/publication-record.json"
+          echo "PUBLICATION_RECORD=$RECORD_PATH" >> "$GITHUB_ENV"
+          python -m web.ci.write_record
+      - name: Publish operational summary
+        if: always()
+        run: python -m web.ci.summarize | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Preserve lightweight PRO evidence
+        if: always() && env.BASE_ROOT != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pro-evidence
+          retention-days: 14
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/publication-record.json
+            ${{ env.BASE_ROOT }}/stage-report.json
+            ${{ env.BASE_ROOT }}/active-before.json
+            ${{ env.BASE_ROOT }}/active-after.json
+            ${{ env.BASE_ROOT }}/rollback-trial.json
+            ${{ env.DEV_STAGE }}/current.json
+            ${{ env.DEV_STAGE }}/versions/*.json
+      - name: Remove Gold, staging packages and build output
+        if: always()
+        run: |
+          case "${BASE_ROOT:-}" in
+            "$RUNNER_TEMP"/clanreport-pro.*)
+              du -sh "$BASE_ROOT" || true
+              rm -r -- "$BASE_ROOT"
+              df -h "$RUNNER_TEMP"
+              ;;
+          esac
