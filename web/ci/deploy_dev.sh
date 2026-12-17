@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 # Deploy only the validated DEV stage to the isolated Worker.
 set -euo pipefail
+if [[ "${GITHUB_ACTIONS:-}" != true ||
+      "${GITHUB_REF:-}" != refs/heads/experiment/web-serving-poc ||
+      "${GITHUB_WORKFLOW:-}" != web-publication-dev ]]; then
+  echo "DEV deployment requires the protected web-publication-dev workflow" >&2
+  exit 1
+fi
 : "${DEV_STAGE:?}" "${BASE_ROOT:?}" "${CLOUDFLARE_API_TOKEN:?}" "${CLOUDFLARE_ACCOUNT_ID:?}"
 CFG=web/cloudflare/wrangler.dev.jsonc
 export CI=1 WRANGLER_SEND_METRICS=false WRANGLER_HIDE_BANNER=true

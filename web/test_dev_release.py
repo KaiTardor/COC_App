@@ -172,7 +172,8 @@ print(report['release_identity'])
         with patch("web.ci.live_dev.fetch", side_effect=pretend_hosted):
             stage_release(source, None, dist, compatible, None, None, None,
                           {"limit": 20000, "warn": 80, "critical": 90}, live=LiveAssets(hosted))
-        self.assertEqual(set(load(compatible / "versions" / f"{SNAPSHOT}.json")["compatibility_blobs"]), old_blobs)
+        index = load(compatible / "versions" / f"{SNAPSHOT}.json")["compatibility_index"]
+        self.assertEqual(set(load(compatible / "blobs" / f"{index}.json")), old_blobs)
         for address in old_blobs:
             path = Path("blobs") / f"{address}.json"
             self.assertEqual((compatible / path).read_bytes(), (first / path).read_bytes())

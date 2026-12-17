@@ -58,11 +58,11 @@ def release_identity(files, config=CONFIG):
     })).hexdigest()
 
 
-def blob_references(paths, manifests, *, exact=True, fetch=None):
+def blob_references(paths, manifests, *, exact=True, fetch=None, include_compatibility_index=True):
     seen = set()
     visited = set()
 
-    def visit(address, levels=0):
+    def visit(address, levels=0, *, include=True):
         if not isinstance(address, str) or not re.fullmatch(HASH, address):
             raise ValueError("Malformed content address")
         name = f"blobs/{address}.json"
@@ -70,7 +70,8 @@ def blob_references(paths, manifests, *, exact=True, fetch=None):
             if fetch is None:
                 raise ValueError(f"Missing referenced blob: {name}")
             paths[name] = fetch(name)
-        seen.add(name)
+        if include:
+            seen.add(name)
         if (name, levels) in visited:
             return
         visited.add((name, levels))
@@ -105,8 +106,8 @@ def blob_references(paths, manifests, *, exact=True, fetch=None):
             visit(ranking[kind]["aliases"])
             visit(ranking[kind]["cold"], 1)
             visit(ranking[kind]["hot"], 1)
-        for address in data.get("compatibility_blobs", []):
-            visit(address)
+        if index := data.get("compatibility_index"):
+            visit(index, 1, include=include_compatibility_index)
     if exact and seen != {name for name in paths if name.startswith("blobs/")}:
         raise ValueError("Stage contains blobs not referenced by either retained manifest")
     return seen
@@ -231,16 +232,32 @@ def stage_release(current, previous, dist, output, gold_root, activate, retain_f
         site = Path(temp) / "site"
         data_stats = package(current, previous, site, gold_root)
         paths = {f"blobs/{path.name}": path for path in (site / "blobs").iterdir()}
+        manifests = {}
+        prior_indexes = set()
         for identifier in ids:
             path = site / "versions" / f"{identifier}.json"
             manifest = load(path)
             if retained_source and not local_pro and (prior := retained_source.manifest(identifier)) is not None:
                 desired = blob_references(paths, {identifier: manifest}, exact=False)
                 retained = blob_references(paths, {identifier: prior}, exact=False,
-                                           fetch=lambda name: retained_source.copy(name, site))
+                                           fetch=lambda name: retained_source.copy(name, site),
+                                           include_compatibility_index=False)
+                if index := prior.get("compatibility_index"):
+                    prior_indexes.add(f"blobs/{index}.json")
                 if missing := retained - desired:
-                    manifest["compatibility_blobs"] = sorted(Path(name).stem for name in missing)
+                    data = canonical(sorted(Path(name).stem for name in missing))
+                    address = hashlib.sha256(data).hexdigest()
+                    name = f"blobs/{address}.json"
+                    if name not in paths:
+                        paths[name] = site / name
+                        paths[name].write_bytes(data)
+                    manifest["compatibility_index"] = address
+            manifests[identifier] = manifest
             path.write_bytes(canonical(manifest))
+        if prior_indexes:
+            reachable = blob_references(paths, manifests, exact=False)
+            for name in prior_indexes - reachable:
+                paths[name].unlink()
         active = activate or ids[0]
         manifest_bytes = (site / "versions" / f"{active}.json").read_bytes()
         (site / "current.json").write_bytes(canonical({
