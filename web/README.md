@@ -54,7 +54,7 @@ La validación se divide en tres niveles: las suites ligeras de Python y las spe
 
 ## PRO
 
-**web-publication-pro** publica `pro_coc` en `clanreport-web` (`https://clanreport-web.clanreport.workers.dev`). El entorno de GitHub es `cloudflare-pro`. No modifica ingestión, modelos Gold, Render ni Streamlit.
+**web-publication-pro** publica `pro_coc` en `clanreport-web` (`https://clanreport-web.clanreport.workers.dev`) solo desde `main`. `publish` usa `cloudflare-pro-publish`; `bootstrap`, `rollback-restore`, `observe` y `preflight` siguen en `cloudflare-pro`, con aprobación. No modifica ingestión, modelos Gold, Render ni Streamlit.
 
 | Operación | Resultado esperado |
 |---|---|
@@ -91,11 +91,18 @@ La tarea no consulta `latest.json`. GitHub valida el snapshot, impide reemplazar
    ```
 
 8. Tras revisar y fusionar ambos PRs, abre **Jobs & Pipelines → COC_PRO_DBT → Tasks → Add task**. Propón `dispatch_pro_publication` de tipo **Notebook**, fuente **Git**, ruta `notebooks/dispatch_pro_publication`, compute **Serverless** (entorno `Default` del job), dependencia `export_gold`, condición **All succeeded**, parámetro `snapshot_id` = `{{tasks.export_gold.values.snapshot_id}}`, timeout **120 s** y **0 reintentos de tarea** (el notebook ya aplica reintentos acotados). Revisa el cambio antes de guardarlo. No cambies `dbt_build`, `export_gold`, la concurrencia ni los disparadores de ingesta.
-9. En la próxima exportación natural, confirma que `export_gold` y el dispatch comparten el mismo ID, y que GitHub espera aprobación en `cloudflare-pro`. Aprueba ese run y comprueba la versión activa, la verificación alojada y el registro de capacidad. Solicita aprobación explícita antes de habilitar activación desatendida; conserva el control manual de bootstrap y rollback al diseñar ese cambio.
+9. Antes de activar la publicación desatendida, comprueba el primer `publish` disparado por Databricks con el gate de `cloudflare-pro`: mismo ID que `export_gold`, verificación alojada correcta, versión activa esperada y registro operativo sin errores.
+
+### Activación desatendida
+
+1. En **Settings → Environments → New environment**, crea `cloudflare-pro-publish`. En **Deployment branches and tags**, selecciona **Selected branches and tags** y añade solo la regla de tipo **Branch** `main`; no añadas tags. Deja **Required reviewers**, **Wait timer** y las reglas de protección personalizadas desactivados para este entorno.
+2. En **Environment secrets** de `cloudflare-pro-publish`, configura `CLOUDFLARE_ACCOUNT_ID` y un `CLOUDFLARE_API_TOKEN` dedicado a publicaciones rutinarias, limitado a la cuenta PRO y con **Workers Scripts: Edit**. Configura `DATABRICKS_HOST` y `DATABRICKS_TOKEN` para un principal de solo lectura con `USE CATALOG` en `pro_coc`, `USE SCHEMA` en `serving` y `READ VOLUME` en `pro_coc.serving.snapshots`. Mantén las credenciales separadas de DEV y de las operaciones excepcionales. No pongas esos secretos ni la variable del paso siguiente en el repositorio ni en la organización.
+3. En **Environment variables** de `cloudflare-pro-publish`, añade `PRO_PUBLICATION_ENABLED` con valor `true` cuando se haya validado el primer `publish` aprobado. Si falta o tiene otro valor, el workflow falla antes de descargar o desplegar. Para pausar publicaciones rutinarias ponla en `false`; revisa y cancela cualquier run que ya haya superado ese control si también quieres detenerlo. El disparador de Databricks no cambia.
+4. Conserva **solo `main`** y **Required reviewers** en `cloudflare-pro`. Si el propietario es el único revisor, deja desactivado **Prevent self-review**. No cambies `cloudflare-dev`. El siguiente export natural es la comprobación de funcionamiento del nuevo entorno; una fusión por sí sola no inicia publicación.
 
 ### Seguimiento y transición pública
 
-- Habilita notificaciones de fallo para el propietario en Databricks y para los runs de GitHub Actions. Un dispatch rechazado falla la tarea final sin deshacer el Gold exportado; el job y el orquestador que espera su resultado pueden marcarlo como fallo. Tras corregirlo, repara solo `dispatch_pro_publication` en ese run o despacha manualmente el mismo ID si no se creó ya un run. No reejecutes dbt ni la exportación para corregir un fallo de dispatch.
+- Habilita **On failure** en las notificaciones de la tarea de dispatch de Databricks. En la cuenta propietaria del PAT que dispara Actions, activa **Settings → Notifications → Actions → Email → Only notify for failed workflows**. Un dispatch rechazado falla la tarea final sin deshacer Gold; tras corregirlo, repara solo `dispatch_pro_publication` o despacha el mismo ID si no se creó ya un run. Un dispatch aceptado que posteriormente falla se investiga en Actions y `pro-evidence`. No reejecutes dbt ni la exportación para corregir un fallo de dispatch.
 - Después de cada exportación esperada, contrasta el ID con el registro del workflow y con `/current.json`; investiga si al cabo de dos horas sigue pendiente, fallido o atrasado. Revisa `capacity` en `pro-evidence`: alerta al 80 %, revisión prioritaria al 90 %, límite duro de 20.000 rutas o 25 MiB por recurso.
 - Renueva el PAT antes de que expire (aviso al propietario 14 días antes); ejecuta `put-secret` de nuevo sobre la misma clave, comprueba el siguiente dispatch natural y revoca el PAT anterior. Revisa también la expiración de las credenciales de despliegue de Cloudflare y lectura de Databricks de `cloudflare-pro`.
 - Para la prueba pública comparte primero `https://clanreport-web.clanreport.workers.dev` con los usuarios. Mantén Render accesible como alternativa y conserva sus enlaces mientras se valida el flujo automático. Si hay una incidencia, vuelve a dirigir usuarios a Render; cualquier reversión de versión Cloudflare requiere aprobación. No cambies DNS, Streamlit ni los Workers de activación durante esta prueba.

@@ -1,8 +1,7 @@
 name: web-publication-pro
 run-name: PRO ${{ inputs.operation }} · ${{ inputs.source }}
-# PRO publication workflow. Manual approval is required through the
-# cloudflare-pro environment. The first deployment uses the explicit
-# bootstrap operation.
+# Routine publication has its own environment; exceptional operations
+# remain behind the cloudflare-pro approval gate.
 
 on:
   workflow_dispatch:
@@ -40,13 +39,9 @@ concurrency:
 
 jobs:
   publish:
-    # Deploy/bootstrap/rollback are main-only. Preflight may run on the
-    # working branch so capacity can be measured before the first merge.
-    if: >-
-      github.ref == 'refs/heads/main' ||
-      (github.ref == 'refs/heads/experiment/web-serving-poc' && inputs.operation == 'preflight')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    environment: cloudflare-pro
+    environment: ${{ inputs.operation == 'publish' && 'cloudflare-pro-publish' || 'cloudflare-pro' }}
     timeout-minutes: 60
     env:
       WRANGLER_SEND_METRICS: 'false'
@@ -77,10 +72,15 @@ jobs:
       - name: Explicit environment guard
         env:
           TARGET: ${{ inputs.environment || 'pro' }}
+          PRO_PUBLICATION_ENABLED: ${{ vars.PRO_PUBLICATION_ENABLED }}
         run: |
           python -m web.ops check-env "$TARGET" \
             --catalog "$CATALOG" --worker "$WORKER"
           if [[ "$OPERATION" == publish ]]; then
+            if [[ "$PRO_PUBLICATION_ENABLED" != true ]]; then
+              echo "::error::Routine publication is disabled in cloudflare-pro-publish"
+              exit 1
+            fi
             python -c 'import sys; from web.ops import SNAPSHOT; sys.exit(None if SNAPSHOT.fullmatch(sys.argv[1]) else "PRO publish requires an exact snapshot ID")' "$SOURCE_INPUT"
           fi
       - name: Prepare directories
@@ -266,6 +266,9 @@ jobs:
       - name: Publish operational summary
         if: always()
         run: python -m web.ci.summarize | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Flag routine publication failure
+        if: failure() && inputs.operation == 'publish'
+        run: echo "::error::PRO publication failed. Review the operational summary and active release before retrying the same snapshot."
       - name: Preserve lightweight PRO evidence
         if: always() && env.BASE_ROOT != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
