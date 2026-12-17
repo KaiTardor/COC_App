@@ -67,7 +67,7 @@ def fetch(name, *, optional=False, revalidate=False):
 
 
 def wrangler_json(*args):
-    return json.loads(subprocess.check_output([*WRANGLER, *args, "--config", str(CONFIG), "--json"]))
+    return json.loads(subprocess.check_output([*WRANGLER, *args, "--config", str(WRANGLER_CONFIG), "--json"]))
 
 
 def active_version():
@@ -177,11 +177,21 @@ if __name__ == "__main__":
     parser.add_argument("--before", type=Path)
     parser.add_argument("--stage-report", type=Path)
     parser.add_argument("--github-output", type=Path)
+    parser.add_argument("--verify-global", action="store_true")
     args = parser.parse_args()
     current = observe()
-    args.output.write_bytes(canonical(current))
     if args.before and current != load(args.before):
-        raise ValueError("Active DEV release changed during staging")
+        raise ValueError("Active release changed since the initial observation")
+    if args.verify_global:
+        if not current["release_identity"]:
+            raise ValueError("Active Worker has no managed release identity")
+        data, manifest = hosted_manifest(current["snapshot_id"])
+        if hashlib.sha256(data).hexdigest() != current["manifest_sha256"]:
+            raise ValueError("Hosted manifest changed during verification")
+        fetch(f"blobs/{manifest['global']}.json")
+        if active_version() != current["web_deployment"]:
+            raise ValueError("Active Worker changed during verification")
+    args.output.write_bytes(canonical(current))
     if args.github_output:
         with args.github_output.open("a", encoding="utf-8") as stream:
             print(f"unchanged={str(unchanged(load(args.stage_report), current)).lower()}", file=stream)

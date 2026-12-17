@@ -59,24 +59,46 @@ La validación se divide en tres niveles: las suites ligeras de Python y las spe
 | Operación | Resultado esperado |
 |---|---|
 | `preflight` | Descarga el snapshot PRO solicitado y su predecesor, construye el release, verifica integridad numérica y reensamblado determinista, mide rutas/tamaño/capacidad y guarda evidencia. No usa credenciales de escritura de Cloudflare ni requiere Worker existente. No despliega. |
+| `observe` | Verifica en modo lectura la versión activa al 100 %, la anotación de identidad, el puntero, el manifiesto y su blob global. Guarda `active-after.json` y el registro en `pro-evidence`. No usa Gold ni despliega. |
 | `bootstrap` | Primera publicación PRO. Requiere aprobación de `cloudflare-pro`. No usa rollback previo; si falla antes de activar, no hay release PRO activo. |
 | `publish` | Publica un snapshot exacto solo si la identidad cambia y el snapshot no es anterior al activo. Usa la misma verificación hospedada que DEV. |
 | `rollback-restore` | Rollback y restauración protegidos con versión, snapshot y hash de manifiesto capturados. |
 
-### Disparador automático (objetivo final)
+### Publicación después de exportar Gold
 
-Usar la API REST `workflow_dispatch` de GitHub (no `repository_dispatch`). Al final de una exportación Gold PRO correcta, una tarea de Databricks llama a `POST /repos/KaiTardor/COC_App/actions/workflows/web-publication-pro.yml/dispatches` con `ref=main` y `inputs` que incluyan el `source` = snapshot ID exacto exportado y `operation=publish`. El token debe ser un fine-grained PAT limitado a `COC_App` con permiso **Actions: Read and write** únicamente (sin Contents). Guardarlo en secretos de Databricks; no usar PAT clásico ni token con Contents.
+El job de Databricks **`COC_PRO_DBT`** (`877081649475150`) usa `COC_Medallion@main`. La tarea `export_gold` publica el manifiesto y el puntero Gold y entrega su `snapshot_id` como valor de tarea. `dispatch_pro_publication` lee ese valor de la misma ejecución y llama a `POST /repos/KaiTardor/COC_App/actions/workflows/web-publication-pro.yml/dispatches` con:
 
-Mientras `cloudflare-pro` exija aprobadores, la activación seguirá requiriendo aprobación manual. La publicación automática desatendida solo se habilita cuando el propietario lo apruebe explícitamente y relaje la protección del entorno. El workflow valida el snapshot exacto, rechaza snapshots anteriores al activo, omite releases idénticos y usa concurrencia `web-publication-pro`.
+```json
+{"ref":"main","inputs":{"environment":"pro","operation":"publish","source":"<snapshot_id exacto>"}}
+```
+
+La tarea no consulta `latest.json`. GitHub valida el snapshot, impide reemplazar un snapshot activo por uno anterior y omite releases idénticos. El workflow serializa las operaciones PRO. La aceptación del dispatch solo indica que GitHub recibió la solicitud: revisa el enlace de Actions del notebook y el resultado final (`deployed` o `skipped_unchanged`) en `pro-evidence`. En un timeout la solicitud puede haber llegado; antes de reparar, busca en Actions el run identificado por el `snapshot_id`. Una repetición usa el mismo ID, no el Gold más reciente.
 
 ### Configuración manual requerida (propietario)
 
 1. Crear el entorno GitHub `cloudflare-pro` con revisores obligatorios, ramas de despliegue permitidas solo `main` y **no** habilitar “Prevent self-review” mientras el único revisor sea el propietario. Mantener `cloudflare-dev` aislado.
 2. Crear/confirmar el Worker `clanreport-web` en la cuenta Cloudflare de producción. Crear un token API dedicado de mínimos privilegios (Workers Scripts: Edit; Account Workers Scripts: Read; sin permisos de zona/DNS innecesarios). Guardarlo como `CLOUDFLARE_API_TOKEN` y `CLOUDFLARE_ACCOUNT_ID` en `cloudflare-pro`, separados de DEV.
 3. Guardar credenciales Databricks de solo lectura para `pro_coc` (`DATABRICKS_HOST`, `DATABRICKS_TOKEN`) en `cloudflare-pro`.
-4. Ejecutar **web-publication-pro** con `operation=preflight` y `source=latest` en un runner de GitHub Actions (sin credenciales de escritura Cloudflare). Revisar `pro-evidence`: rutas, bytes gzip, activo mayor y margen frente a 20.000 archivos / 25 MiB por activo, integridad numérica y reensamblado determinista.
-5. Solo tras aprobar el preflight: ejecutar `bootstrap` manualmente. Si ya existe un Worker placeholder, el bootstrap lo despliega como primera versión gestionada (sin rollback previo); si falla la verificación hospedada, no se considera corte y Render sigue activo.
-6. Para automatizar: añadir al job de Databricks la llamada `workflow_dispatch` autenticada con el snapshot ID exacto; mantener aprobadores hasta la aprobación explícita de publicación desatendida.
+4. El preflight inicial y el despliegue de bootstrap ya se ejecutaron. Para verificar la versión existente, ejecuta **web-publication-pro** en `main` con `operation=observe` y aprueba el entorno. Revisa `active_release` en `pro-evidence`; no vuelvas a ejecutar `bootstrap`.
+5. Si un cambio futuro requiere otro preflight, ejecútalo en un runner de GitHub Actions sin credenciales de escritura de Cloudflare. Revisa `pro-evidence`: rutas, bytes gzip, activo mayor y margen frente a 20.000 archivos / 25 MiB por activo, integridad numérica y reensamblado determinista.
+6. Para automatizar, en GitHub abre **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**. Selecciona el propietario `KaiTardor`, acceso a repositorios **Only select repositories → COC_App** y **Repository permissions → Actions: Read and write**. Deja **Contents** sin acceso y el resto sin permisos (GitHub añade Metadata de solo lectura). Elige una expiración (por ejemplo, 90 días) y registra responsable y fecha de renovación.
+7. Con el CLI autenticado en el workspace PRO, crea el scope y escribe el valor en el prompt interactivo. Si `Run as` es otra identidad, dale `READ` (email del usuario o application ID del service principal), sin conceder acceso a todos los usuarios:
+
+   ```bash
+   databricks secrets create-scope clanreport-pro-publication
+   databricks secrets put-secret clanreport-pro-publication github-actions-token
+   databricks secrets put-acl clanreport-pro-publication '<principal Run as>' READ
+   ```
+
+8. Tras revisar y fusionar ambos PRs, abre **Jobs & Pipelines → COC_PRO_DBT → Tasks → Add task**. Propón `dispatch_pro_publication` de tipo **Notebook**, fuente **Git**, ruta `notebooks/dispatch_pro_publication`, compute **Serverless** (entorno `Default` del job), dependencia `export_gold`, condición **All succeeded**, parámetro `snapshot_id` = `{{tasks.export_gold.values.snapshot_id}}`, timeout **120 s** y **0 reintentos de tarea** (el notebook ya aplica reintentos acotados). Revisa el cambio antes de guardarlo. No cambies `dbt_build`, `export_gold`, la concurrencia ni los disparadores de ingesta.
+9. En la próxima exportación natural, confirma que `export_gold` y el dispatch comparten el mismo ID, y que GitHub espera aprobación en `cloudflare-pro`. Aprueba ese run y comprueba la versión activa, la verificación alojada y el registro de capacidad. Solicita aprobación explícita antes de habilitar activación desatendida; conserva el control manual de bootstrap y rollback al diseñar ese cambio.
+
+### Seguimiento y transición pública
+
+- Habilita notificaciones de fallo para el propietario en Databricks y para los runs de GitHub Actions. Un dispatch rechazado falla la tarea final sin deshacer el Gold exportado; el job y el orquestador que espera su resultado pueden marcarlo como fallo. Tras corregirlo, repara solo `dispatch_pro_publication` en ese run o despacha manualmente el mismo ID si no se creó ya un run. No reejecutes dbt ni la exportación para corregir un fallo de dispatch.
+- Después de cada exportación esperada, contrasta el ID con el registro del workflow y con `/current.json`; investiga si al cabo de dos horas sigue pendiente, fallido o atrasado. Revisa `capacity` en `pro-evidence`: alerta al 80 %, revisión prioritaria al 90 %, límite duro de 20.000 rutas o 25 MiB por recurso.
+- Renueva el PAT antes de que expire (aviso al propietario 14 días antes); ejecuta `put-secret` de nuevo sobre la misma clave, comprueba el siguiente dispatch natural y revoca el PAT anterior. Revisa también la expiración de las credenciales de despliegue de Cloudflare y lectura de Databricks de `cloudflare-pro`.
+- Para la prueba pública comparte primero `https://clanreport-web.clanreport.workers.dev` con los usuarios. Mantén Render accesible como alternativa y conserva sus enlaces mientras se valida el flujo automático. Si hay una incidencia, vuelve a dirigir usuarios a Render; cualquier reversión de versión Cloudflare requiere aprobación. No cambies DNS, Streamlit ni los Workers de activación durante esta prueba.
 
 ### Capacidad y fallback
 

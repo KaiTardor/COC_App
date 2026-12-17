@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 
@@ -68,6 +69,17 @@ class FetchTest(unittest.TestCase):
 
 
 class ObserveTest(unittest.TestCase):
+    def test_version_queries_use_the_selected_worker_config(self):
+        config = Path("web/cloudflare/wrangler.pro.jsonc")
+        with patch.object(live_dev, "WRANGLER_CONFIG", config), \
+             patch.object(live_dev.subprocess, "check_output",
+                          side_effect=[b'{"versions":[{"percentage":100,"version_id":"'
+                                       + VERSION.encode() + b'"}]}', b"{}"]) as run:
+            self.assertEqual(live_dev.active_version(), VERSION)
+            live_dev.wrangler_json("versions", "view", VERSION)
+        for call in run.call_args_list:
+            self.assertEqual(call.args[0][-3:], ["--config", str(config), "--json"])
+
     def test_pointer_hash_mismatch_is_rejected(self):
         manifest = {"snapshot_id": SNAPSHOT, "format_version": 2}
         pointer = {"format_version": 2, "snapshot_id": SNAPSHOT, "sha256": "0" * 64}

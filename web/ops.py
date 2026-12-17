@@ -91,6 +91,7 @@ def summary(entry):
         "deployed": "Deployed",
         "validated": "Validated · no deployment performed",
         "preflight": "Preflight passed · no deployment performed",
+        "observed": "Active release verified · no deployment performed",
         "controlled_failure": "Controlled failure verified · active release unchanged",
         "rolled_back_restored": "Rollback and restoration verified",
     }.get(entry.get("result"), "Succeeded")
