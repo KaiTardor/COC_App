@@ -5,29 +5,29 @@ import { Empty, Status, fmt, copy, divisionLabel, percent } from './ui'
 import type { Lang } from './ui'
 
 const Chart = lazy(() => import('./Chart'))
-const categoryColors: Record<string, string> = { cwl: '#f58a3a', normal: '#7ca9d3', win: '#f58a3a', lose: '#7ca9d3', tie: '#b6a1d8' }
+const categoryColors: Record<string, string> = { cwl: '#f58a3a', normal: '#7ca9d3', win: '#71bd91', tie: '#c6a262', lose: '#dd7b7b' }
 
 export type PlotSelection = { category?: string; seriesKey?: string }
 
-export function Plot({ lang, title, rows, x, y, split, kind, stacked, selected, onSelect }: {
+export function Plot({ lang, title, rows, x, y, split, kind, stacked, percentage, selected, onSelect }: {
   lang: Lang; title: string; rows: Row[]; x: string; y: string; split?: string;
-  kind?: 'line' | 'bar'; stacked?: boolean; selected?: PlotSelection
+  kind?: 'line' | 'bar'; stacked?: boolean; percentage?: boolean; selected?: PlotSelection
   onSelect?: (selection: PlotSelection & { seriesName?: string }) => void
 }) {
-  if (!rows.some(row => number(row[y]) !== null)) return <Empty lang={lang} />
+  if (!rows.some(row => number(row[y]) !== null)) return <section className="panel"><h2>{title}</h2><Empty lang={lang} /></section>
   const labels = split ? [...new Set(rows.map(row => String(row[split] ?? '—')))] : [title]
   const series = labels.map(name => ({
     key: name,
     name: name === 'normal' ? copy(lang, 'Normal wars', 'Guerras normales') : name === 'cwl' ? 'CWL' :
-      name === 'win' ? copy(lang, 'Win', 'Victoria') : name === 'lose' ? copy(lang, 'Loss', 'Derrota') :
-        name === 'tie' ? copy(lang, 'Tie', 'Empate') : name,
+      name === 'win' ? copy(lang, 'Wins', 'Victorias') : name === 'lose' ? copy(lang, 'Losses', 'Derrotas') :
+        name === 'tie' ? copy(lang, 'Draws', 'Empates') : name,
     color: categoryColors[name],
     points: rows.filter(row => !split || String(row[split] ?? '—') === name).map(
        row => [x === 'division_name' ? divisionLabel(lang, String(row[x] ?? '—')) : String(row[x] ?? '—'),
          number(row[y])] as [string, number | null]),
   }))
   return <section className="panel"><h2>{title}</h2><Suspense fallback={<Status lang={lang} />}>
-    <Chart label={title} series={series} kind={kind} stacked={stacked} selected={selected} onSelect={onSelect} />
+    <Chart lang={lang} label={title} series={series} kind={kind} stacked={stacked} percentage={percentage} selected={selected} onSelect={onSelect} />
   </Suspense></section>
 }
 

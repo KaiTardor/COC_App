@@ -8,7 +8,7 @@ import type { ViewProps } from './ui'
 
 const metrics = {
   triples: ['Triples (%)', 'Triples (%)'], avg_stars: ['Stars per attack', 'Estrellas por ataque'],
-  destruction: ['Destruction (%)', 'Destrucción (%)'], wins: ['Win rate (%)', 'Victorias (%)'],
+  destruction: ['Destruction (%)', 'Destrucción (%)'], wins: ['Win rate (%)', 'Tasa de victorias (%)'],
   usage: ['Attack usage (%)', 'Uso de ataques (%)'],
 } as const
 const aliases: Record<string, string> = { estrellas: 'avg_stars', destruccion: 'destruction', victorias: 'wins', uso: 'usage' }
@@ -136,6 +136,8 @@ export default function Rankings({ snapshot, lang }: ViewProps) {
         {pair && ` · TH ${attack} ↔ TH ${defense}`}</p>}
       <p className="muted">{t('Ties share a position; sample size does not break ties.',
         'Los empates comparten posición; la muestra no rompe el empate.')}
+        {metric === 'wins' && ` ${t('Win rate counts only wins, out of wars with known results.',
+          'La tasa de victorias cuenta solo las victorias entre las guerras con resultado conocido.')}`}
         {mode === 'normal' && ` ${t('Normal wars have much lower individual coverage than CWL.',
           'Las guerras normales tienen una cobertura individual mucho menor que CWL.')}`}</p>
       {!season ? <Empty lang={lang} message={t('No seasons with sufficient observations', 'No hay temporadas con observaciones suficientes')} />

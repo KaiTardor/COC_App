@@ -36,8 +36,8 @@ export function group(rows: Row[], keys: string[], map: (rows: Row[]) => Row): R
 
 export function usage(rows: Row[]) {
   const eligible = rows.filter(row => number(row.attacks_used) !== null && number(row.attacks_available) !== null)
-  const used = sum(eligible, 'attacks_used') ?? 0
-  const available = sum(eligible, 'attacks_available') ?? 0
+  const used = sum(eligible, 'attacks_used')
+  const available = sum(eligible, 'attacks_available')
   return { used, available, usage: ratio(used, available, 100) }
 }
 
@@ -45,9 +45,10 @@ export function clanSummary(rows: Row[]) {
   const wins = rows.filter(row => row.result === 'win').length
   const losses = rows.filter(row => row.result === 'lose').length
   const ties = rows.filter(row => row.result === 'tie').length
-  return { wars: rows.length, wins, losses, ties, sample: wins + losses + ties,
-    rate: ratio(wins, wins + losses + ties, 100),
-    unbeaten: ratio(wins + ties, wins + losses + ties, 100), ...usage(rows) }
+  const sample = wins + losses + ties
+  return { wars: rows.length, wins, losses, ties, sample,
+    rate: ratio(wins, sample, 100), drawRate: ratio(ties, sample, 100),
+    unbeaten: ratio(wins + ties, sample, 100), ...usage(rows) }
 }
 
 export function playerSummary(rows: Row[]) {

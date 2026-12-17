@@ -67,15 +67,25 @@ select, input { display: block; width: 100%; min-width: 0; min-height: 2.45rem; 
 .shortcut { display: flex; align-items: center; justify-content: space-between; gap: .25rem; overflow: hidden; min-height: clamp(4.5rem, 8vw, 5.75rem); padding: .55rem clamp(.55rem, 2.3vw, 1.35rem); color: var(--text); font-size: clamp(.9rem, 2vw, 1.2rem); font-weight: 650; background: linear-gradient(110deg, var(--surface) 35%, var(--tint)); border: 1px solid var(--line); border-radius: .5rem; }
 .shortcut:hover { border-color: var(--accent); text-decoration: none; }
 .shortcut img { flex: 0 0 auto; width: clamp(1.85rem, 5vw, 4.5rem); image-rendering: pixelated; }
-.section-tabs { display: flex; flex-wrap: wrap; gap: .25rem .6rem; border-bottom: 1px solid var(--line); }
+.section-tabs { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .6rem; border-bottom: 1px solid var(--line); }
 .section-tabs button { padding: .35rem .25rem; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; }
 .section-tabs button[aria-pressed="true"] { border-color: var(--accent); }
+.coverage-info { margin-inline-start: auto; }
+.coverage-info summary { display: grid; place-items: center; width: 2.45rem; height: 2.45rem; list-style: none; }
+.coverage-info summary::-webkit-details-marker { display: none; }
+.coverage-info > .panel { position: absolute; z-index: 3; inset-block-start: 100%; inset-inline-end: 0;
+  width: min(100%, 22rem); background: var(--surface); font-size: .9rem; }
+.coverage-info p { margin-block-start: .25rem; }
 .entity-cell { display: inline-flex; align-items: center; gap: .4rem; overflow-wrap: anywhere; }
 .entity-cell img { flex: 0 0 auto; }
 .profile-search { display: inline-flex; align-items: center; padding: .38rem .55rem; border: 1px solid var(--line); border-radius: .45rem; color: var(--text); }
 .metric-card dt { font-size: .85rem; }
 .metric-icon { display: inline-block; width: 1em; margin-inline-end: .3em; color: #f1c96e; vertical-align: -.05em; }
 .metric-card dd { font-variant-numeric: tabular-nums; font-size: clamp(1.15rem, 2.6vw, 1.625rem); }
+.result-rates { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
+.result-rates > div + div { border-inline-start: 1px solid var(--line); padding-inline-start: .5rem; }
+.result-rates dt { overflow-wrap: anywhere; font-size: .85rem; }
+.result-rates dd { font-size: clamp(1rem, 2.6vw, 1.5rem); font-variant-numeric: tabular-nums; }
 .format-comparison { padding-block: .4rem; }
 .format-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: .6rem; padding-block: .35rem; }
 .format-row meter, .format-missing { width: 100%; height: .65rem; }
@@ -96,6 +106,9 @@ thead { background: var(--surface); color: var(--muted); }
 thead button { background: transparent; border: 0; padding: 0; color: inherit; text-align: inherit; min-height: 2rem; }
 thead button:hover { color: var(--text); }
 tbody tr:nth-child(even) { background: color-mix(in srgb, var(--surface) 55%, transparent); }
+.compact-table th, .chart-data th, .chart-data td { white-space: nowrap; }
+.chart-data td { text-align: end; }
+.chart-value { padding: .2rem .32rem; min-height: 2rem; background: transparent; font-weight: normal; }
 
 @media (max-width: 767px) {
   .app-layout { display: block; }

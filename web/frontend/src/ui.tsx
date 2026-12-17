@@ -57,12 +57,22 @@ export function Empty({ lang, message }: { lang: Lang; message?: string }) {
 }
 
 export function Cards({ values }: { values: [string, ReactNode, ('cup' | 'star')?][] }) {
-  return <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">{values.map(([key, value, icon]) => (
+  return <dl className={`grid grid-cols-2 gap-3 ${values.length === 3 ? 'lg:grid-cols-3' : values.length >= 4 ? 'lg:grid-cols-4' : ''}`}>{values.map(([key, value, icon]) => (
     <div className="metric-card panel" key={key}><dt className="muted">
       {icon === 'cup' && <img className="metric-icon" src={cup} alt="" />}
       {icon === 'star' && <span className="metric-icon" aria-hidden="true">★</span>}
       {key}</dt><dd className="mt-1">{value}</dd></div>
   ))}</dl>
+}
+
+export function LimitedList({ items, more, less }: { items: ReactNode[]; more: (count: number) => string; less: string }) {
+  const [expanded, setExpanded] = useState(false)
+  const remaining = items.length - 3
+  return <>
+    {expanded ? items : items.slice(0, 3)}
+    {remaining > 0 && <button className="subtle mt-2" aria-expanded={expanded} type="button"
+      onClick={() => setExpanded(!expanded)}>{expanded ? less : more(remaining)}</button>}
+  </>
 }
 
 export function Select({ label, value, options, onChange }: {
@@ -149,8 +159,9 @@ export const linkedColumn = (key: string, title: string, kind: Kind, tag: string
 
 export const TABLE_SEARCH_MIN_ROWS = 13
 
-export function DataTable({ lang, title, rows, columns, pageSize = 25, searchText }: {
+export function DataTable({ lang, title, rows, columns, pageSize = 25, searchText, compact = false }: {
   lang: Lang; title: string; rows: Row[]; columns: Column[]; pageSize?: number
+  compact?: boolean
   /** Translated action shown as the local-search label and placeholder. */
   searchText?: string
 }) {
@@ -190,7 +201,7 @@ export function DataTable({ lang, title, rows, columns, pageSize = 25, searchTex
           onChange={event => { setQuery(event.target.value); setPage(0) }} /></label>}
         <button onClick={download}>CSV</button></div></div>
     {!ordered.length && <Empty lang={lang} />}
-    <div className="overflow-auto"><table className="w-full text-left">
+    <div className="overflow-auto"><table className={compact ? 'w-full text-center compact-table' : 'w-full text-left'}>
       <caption className="sr-only">{title}</caption>
       <thead><tr>{columns.map(col => <th scope="col" key={col.key} aria-sort={
         sort?.field === col.key ? sort.ascending ? 'ascending' : 'descending' : 'none'}>

@@ -10,7 +10,7 @@ import logo from '../../../app/static/coc-analytics.svg'
 import fontLicense from '../../../app/static/silkscreen-OFL.txt?url&no-inline'
 import { connect } from './data'
 import type { Row } from './data'
-import { badgeUrl, Cards, copy, DataTable, Empty, entityUrl, favorites, fmt, forgetFavorite, linkedColumn, percent,
+import { badgeUrl, Cards, copy, DataTable, Empty, entityUrl, favorites, fmt, forgetFavorite, LimitedList, linkedColumn, percent,
   Status, useRecents, useResource } from './ui'
 import type { Lang, ViewProps } from './ui'
 import './style.css'
@@ -102,11 +102,11 @@ function Home({ snapshot, lang }: ViewProps) {
           </span><span>{fmt(lang, count)}</span></Link></li>)}</ul> : <p className="muted">{t('No results', 'No hay resultados')}</p>}
       </section>)}</div>
     </section> : <Status lang={lang} error={hits.error} retry={hits.retry} />)}
-    {!!saved.length && <section className="panel"><h2>{t('Favorites', 'Favoritos')}</h2>{saved.map(item =>
+    {!!saved.length && <section className="panel"><h2>{t('Favorites', 'Favoritos')}</h2><LimitedList items={saved.map(item =>
       <div className="flex items-center justify-between gap-2" key={`${item.kind}/${item.tag}`}>
         <Link className="result" to={entityUrl(item.kind, item.tag)}>{item.name} · {item.tag}</Link>
         <button className="subtle" onClick={() => setSaved(forgetFavorite(item))}>{t('Remove favorite', 'Quitar favorito')}</button>
-      </div>)}</section>}
+      </div>)} more={n => t(`View ${n} more`, `Ver ${n} más`)} less={t('Show fewer favorites', 'Ver menos favoritos')} /></section>}
     <section><h2>{t('Explore the archive', 'Explora el histórico')}</h2>
       <div className="grid grid-cols-2 gap-3">{areas.map(([path, en, es, icon, identity]) => <Link className={`shortcut identity-${identity}`} to={path} key={path}>
         <span>{t(en, es)}</span><img src={icon} alt="" /></Link>)}</div>

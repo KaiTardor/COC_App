@@ -176,7 +176,7 @@ export function Leagues({ snapshot, lang }: ViewProps) {
               onSelect={selection => { if (selection.category) filters.update({ ronda: roundFilter === selection.category ? '' : selection.category }) }} />
           </div>
           <DataTable lang={lang} title={t('CWL round performance', 'Rendimiento por ronda de CWL')}
-            rows={roundFilter ? rounds.filter(row => String(row.round_number) === roundFilter) : rounds}
+            rows={roundFilter ? rounds.filter(row => String(row.round_number) === roundFilter) : rounds} compact
             columns={[c('round_number', 'Round', 'Ronda'), c('avg_stars', 'Stars per attack', 'Estrellas por ataque'),
               c('triples', 'Triples (%)', 'Triples (%)'), c('sample', 'Scored attacks', 'Ataques puntuados'),
               c('used', 'Used', 'Usados'), c('available', 'Available', 'Disponibles'), c('usage', 'Usage (%)', 'Uso (%)')]} />
@@ -202,6 +202,7 @@ export function LeagueGroup({ snapshot, lang }: ViewProps) {
     ? snapshot.view<{ month: string; group_key: string; division_name: string | null; names?: string[] }[]>('clan-groups', from, signal)
     : Promise.resolve([]), [snapshot, from])
   const choices = (groups.value ?? []).filter(group => originatingMonth === 'historico' || group.month.slice(0, 7) === originatingMonth)
+    .sort((a, b) => b.month.localeCompare(a.month))
   const row = resource.value
   return <>
     {from && <Link className="mr-3" to={`/clan/${encodeURIComponent(from)}?pestana=cwl&temporada=${encodeURIComponent(originatingMonth)}`}>

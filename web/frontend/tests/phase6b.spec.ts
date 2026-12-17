@@ -15,7 +15,7 @@ test('normal-war unbeaten rate and roster destruction use their full denominator
   const wars = [
     { result: 'win' }, { result: 'win' }, { result: 'tie' }, { result: 'lose' }, { result: null },
   ] as Row[]
-  expect(clanSummary(wars)).toMatchObject({ wars: 5, sample: 4, wins: 2, ties: 1, losses: 1, rate: 50, unbeaten: 75 })
+  expect(clanSummary(wars)).toMatchObject({ wars: 5, sample: 4, wins: 2, ties: 1, losses: 1, rate: 50, drawRate: 25, unbeaten: 75 })
   expect(roster([
     { tag: '#A', player: 'A', observed_th: 17, month: '2026-11', war_type: 'cwl', participations: 2,
       attacks_used: 3, attacks_available: 4, sample: 3, stars: 6, triples: 1, destruction_sum: 240, measured: 3 },
@@ -35,7 +35,7 @@ for (const [mode, viewport] of [['desktop', { width: 1440, height: 900 }], ['mob
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await page.setViewportSize(viewport)
     await page.goto(`/clanes?tag=${encodeURIComponent(oracle.profiles.clan.tag)}`)
-    const figure = page.locator('figure').first()
+    const figure = page.getByRole('heading', { name: 'Win rate by season', exact: true }).locator('..').locator('figure')
     await expect(figure.locator('svg').first()).toBeVisible()
     const geometry = await figure.locator('svg').first().evaluate(svg => {
       const texts = [...svg.querySelectorAll('text')].map(element => ({
@@ -105,9 +105,8 @@ test('dedicated normal view ignores stale modality and uses result denominators'
   const known = normal.filter(row => ['win', 'lose', 'tie'].includes(String(row.result)))
   const wins = known.filter(row => row.result === 'win').length
   const ties = known.filter(row => row.result === 'tie').length
-  const losses = known.filter(row => row.result === 'lose').length
-  const percent = (value: number) => new Intl.NumberFormat('en', { style: 'percent', maximumFractionDigits: 2 })
-    .format(known.length ? value / known.length : 0)
+  const percent = (value: number) => known.length ? new Intl.NumberFormat('en', { style: 'percent', maximumFractionDigits: 2 })
+    .format(value / known.length) : '—'
   await page.goto(`/clanes?tag=${encodeURIComponent(oracle.profiles.clan.tag)}&pestana=normal&modalidad=cwl`)
   await expect(page.getByLabel('War format')).toHaveCount(0)
   await expect(page.getByText(/Scope:.*Normal wars only/u)).toBeVisible()
@@ -116,9 +115,9 @@ test('dedicated normal view ignores stale modality and uses result denominators'
   const card = (label: string) => page.getByText(label, { exact: true }).locator('..').locator('dd')
   await expect(card('Observed normal wars')).toHaveText(new Intl.NumberFormat('en').format(normal.length))
   await expect(card('Wars with a known result')).toHaveText(new Intl.NumberFormat('en').format(known.length))
-  await expect(card('Win rate')).toHaveText(percent(wins))
-  await expect(card('Unbeaten rate')).toHaveText(percent(wins + ties))
-  await expect(page.getByText(`${wins} wins · ${ties} draws · ${losses} losses`)).toBeVisible()
+  await expect(card('Win rate')).toContainText(percent(wins))
+  await expect(card('Draw rate')).toContainText(percent(ties))
+  await expect(card('Unbeaten rate')).toContainText(percent(wins + ties))
   const history = page.getByRole('table', { name: 'War history' })
   await expect(history.locator('tbody tr').first().locator('td').nth(1)).toHaveText('Normal wars')
 })
@@ -158,7 +157,7 @@ test('CWL roster season, Town Hall, sorting and search remain shareable', async 
 
 test('table search visibility follows the row-count threshold and works on long tables', async ({ page }) => {
   await page.goto(`/clanes?tag=${encodeURIComponent(oracle.profiles.clan.tag)}`)
-  await page.getByText('Wins and sample by season').click()
+  await page.locator('summary').filter({ hasText: /^Season samples$/u }).click()
   const seasonTable = page.getByRole('table', { name: 'Season samples' })
   await expect(seasonTable).toBeVisible()
   // The app shows a table search box at TABLE_SEARCH_MIN_ROWS (13) rows. Derive the
