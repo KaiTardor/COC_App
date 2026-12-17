@@ -60,6 +60,9 @@ def build_entry():
         verified = bool(stage) and verify_ok
         result = "preflight"
         after = after or before
+    elif operation == "observe":
+        verified = bool(before) and before == after
+        result = "observed"
     elif operation in ("fail-before", "fail-stage"):
         expected_step = {"fail-before": "Gold snapshot download or validation failed",
                          "fail-stage": "Release staging failed"}[operation]
@@ -96,6 +99,7 @@ def build_entry():
             "controlled_failure": "Expected failure and unchanged active release verified",
             "validated": "Deterministic restaging, integration, and unchanged active release verified",
             "preflight": "Staging and capacity preflight passed; no deployment performed",
+            "observed": "Active Worker, hosted manifest and global blob verified",
             "rolled_back_restored": "Hosted rollback and restoration verified",
         }.get(result, "Staged release and hosted checks passed"),
         "failure": failed,

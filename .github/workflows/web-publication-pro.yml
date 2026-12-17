@@ -1,4 +1,5 @@
 name: web-publication-pro
+run-name: PRO ${{ inputs.operation }} · ${{ inputs.source }}
 # PRO publication workflow. Manual approval is required through the
 # cloudflare-pro environment. The first deployment uses the explicit
 # bootstrap operation.
@@ -17,7 +18,7 @@ on:
       operation:
         description: PRO operation
         type: choice
-        options: [preflight, bootstrap, publish, rollback-restore]
+        options: [preflight, observe, bootstrap, publish, rollback-restore]
         default: preflight
       rollback_version:
         description: Captured PRO rollback Worker version (required for rollback-restore)
@@ -59,8 +60,8 @@ jobs:
       ROLLBACK_MESSAGE: 'Approved PRO rollback and restoration'
       EXPECTED_WORKFLOW: web-publication-pro
       EXPECTED_REF: refs/heads/main
-      OPERATION: ${{ inputs.operation || 'publish' }}
-      SOURCE_INPUT: ${{ inputs.source || github.event.client_payload.snapshot_id || 'latest' }}
+      OPERATION: ${{ inputs.operation }}
+      SOURCE_INPUT: ${{ inputs.source }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
@@ -79,11 +80,14 @@ jobs:
         run: |
           python -m web.ops check-env "$TARGET" \
             --catalog "$CATALOG" --worker "$WORKER"
+          if [[ "$OPERATION" == publish ]]; then
+            python -c 'import sys; from web.ops import SNAPSHOT; sys.exit(None if SNAPSHOT.fullmatch(sys.argv[1]) else "PRO publish requires an exact snapshot ID")' "$SOURCE_INPUT"
+          fi
       - name: Prepare directories
         run: |
           df -h "$RUNNER_TEMP"
           available=$(df -B1 --output=avail "$RUNNER_TEMP" | tail -1)
-          if [[ "$OPERATION" != rollback-restore && "$available" -lt $((7 * 1024**3)) ]]; then
+          if [[ "$OPERATION" != rollback-restore && "$OPERATION" != observe && "$available" -lt $((7 * 1024**3)) ]]; then
             echo "Need at least 7 GiB of free runner disk before staging PRO"
             exit 1
           fi
@@ -96,11 +100,11 @@ jobs:
       - name: Install
         run: |
           python -m pip install -r web/ci/requirements.txt
-          if [[ "$OPERATION" != rollback-restore ]]; then
+          if [[ "$OPERATION" != rollback-restore && "$OPERATION" != observe ]]; then
             npm ci --prefix web/frontend
           fi
       - name: Build frontend
-        if: env.OPERATION != 'rollback-restore'
+        if: env.OPERATION != 'rollback-restore' && env.OPERATION != 'observe'
         run: npm run build --prefix web/frontend
       - name: Capture the active PRO release and rollback target
         id: before
@@ -117,7 +121,7 @@ jobs:
           echo "No active PRO release captured ($OPERATION)."
       - name: Resolve the requested PRO snapshot
         id: snapshot
-        if: env.OPERATION != 'rollback-restore'
+        if: env.OPERATION != 'rollback-restore' && env.OPERATION != 'observe'
         env:
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
           DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
@@ -131,7 +135,7 @@ jobs:
           python -m web.ci.resolve_snapshot "${active_arg[@]}" --source "$SOURCE"
       - name: Download validated PRO snapshot(s)
         id: download
-        if: env.OPERATION != 'rollback-restore'
+        if: env.OPERATION != 'rollback-restore' && env.OPERATION != 'observe'
         env:
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
           DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
@@ -156,7 +160,7 @@ jobs:
           PY
       - name: Stage the complete PRO release
         id: stage
-        if: env.OPERATION != 'rollback-restore'
+        if: env.OPERATION != 'rollback-restore' && env.OPERATION != 'observe'
         env:
           SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
           PREVIOUS_ID: ${{ env.PREVIOUS_ID }}
@@ -239,7 +243,12 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: python -m web.ci.live_dev "$BASE_ROOT/active-after.json" 
+        run: |
+          checks=()
+          if [[ "$OPERATION" == observe ]]; then
+            checks=(--before "$ACTIVE_RELEASE" --verify-global)
+          fi
+          python -m web.ci.live_dev "$BASE_ROOT/active-after.json" "${checks[@]}"
       - name: Collect operational record
         id: record
         if: always()
