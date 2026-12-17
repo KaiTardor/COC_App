@@ -11,12 +11,12 @@ if [ -n "${PREVIOUS_ID:-}" ] && [ "${PREVIOUS_ID}" != "$SNAPSHOT_ID" ]; then
   SNAPSHOTS+=("$PREVIOUS_ID")
 fi
 for id in "${SNAPSHOTS[@]}"; do
-  if [ ! -f "$BASE_ROOT/v2-$id/report.json" ]; then
-    "$PYTHON" -m web.publish --root "$GOLD_ROOT" --snapshot-id "$id" --out "$BASE_ROOT/v1-$id"
-    "$PYTHON" -m web.optimize build "$BASE_ROOT/v1-$id/$id" "$BASE_ROOT/v2-$id"
-  fi
+  "$PYTHON" -m web.publish --root "$GOLD_ROOT" --snapshot-id "$id" --out "$BASE_ROOT/v1-$id"
+  "$PYTHON" -m web.optimize build "$BASE_ROOT/v1-$id/$id" "$BASE_ROOT/v2-$id"
+  rm -r -- "$BASE_ROOT/v1-$id"
   "$PYTHON" -m web.public_views --root "$GOLD_ROOT" --snapshot-id "$id" \
     --base "$BASE_ROOT/v2-$id" --out "$BASE_ROOT/v6-$id"
+  rm -r -- "$BASE_ROOT/v2-$id"
 done
 PREVIOUS_ARG=()
 if [ -n "${PREVIOUS_ID:-}" ] && [ "${PREVIOUS_ID}" != "$SNAPSHOT_ID" ]; then
@@ -31,5 +31,6 @@ fi
 REPORT="$BASE_ROOT/stage-report.json"
 "$PYTHON" -m web.dev_release --current "$BASE_ROOT/v6-$SNAPSHOT_ID" \
   "${PREVIOUS_ARG[@]}" "${RETAIN_ARG[@]}" \
-  --gold-root "$GOLD_ROOT" --dist "$FRONTEND_DIST" --out "$DEV_STAGE" > "$REPORT"
+  --gold-root "$GOLD_ROOT" --dist "$FRONTEND_DIST" --limit "${STAGE_LIMIT:-20000}" \
+  --out "$DEV_STAGE" > "$REPORT"
 cat "$REPORT"

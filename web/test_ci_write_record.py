@@ -124,6 +124,23 @@ class WriteRecordTest(unittest.TestCase):
         self.assertEqual(entry["failure"], env["FAILED_STEP"])
         self.assertIn("Failed", summary(entry))
 
+    def test_controlled_failure_requires_the_same_observed_release(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            before = base / "active-before.json"
+            after = base / "active-after.json"
+            before.write_text(json.dumps(BEFORE))
+            after.write_text(json.dumps(BEFORE))
+            env = stage_env(base)
+            env.update(DEV_OPERATION="fail-stage", EXPECTED_FAILURE="true", FAILED_STEP="Release staging failed")
+            with mock.patch.dict(os.environ, env):
+                entry = write_record.build_entry()
+                after.write_text(json.dumps(AFTER))
+                changed = write_record.build_entry()
+        self.assertEqual(entry["result"], "controlled_failure")
+        self.assertEqual(entry["expected_failure"], "Release staging failed")
+        self.assertEqual(changed["result"], "failed")
+
 
 if __name__ == "__main__":
     unittest.main()

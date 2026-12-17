@@ -11,6 +11,7 @@ from urllib.request import Request, urlopen
 from uuid import UUID, uuid4
 
 from web.dev_release import ASSET_LIMIT, BUNDLE, CONFIG, HASH, PUBLIC, SNAPSHOT, VERSION, canonical, load
+from web.ops import unchanged
 
 ORIGIN = "https://clanreport-web-dev.clanreport.workers.dev"
 WRANGLER = ("npx", "--yes", "wrangler@4.173.1")
@@ -73,12 +74,28 @@ def observe():
     data, _ = hosted_manifest(identifier)
     if hashlib.sha256(data).hexdigest() != pointer["sha256"] or active_version() != version:
         raise ValueError("Active DEV release changed or did not match its pointer")
-    message = (details.get("annotations") or {}).get("workers/message", "")
+    message = (details.get("annotations") or {}).get("workers/message") or ""
     match = re.fullmatch(RELEASE_MESSAGE + f"({HASH})", message)
     return {
         "snapshot_id": identifier, "web_deployment": version, "manifest_sha256": pointer["sha256"],
         "release_identity": match[1] if match else None,
     }
+
+
+def save_browser_fixture(observed, output, identifier):
+    if identifier != observed["snapshot_id"]:
+        print("Skipped saved-entry replay: the active release serves a different snapshot")
+        return
+    pointer = fetch("current.json", revalidate=True)
+    if json.loads(pointer)["sha256"] != observed["manifest_sha256"]:
+        raise ValueError("DEV pointer changed while capturing the browser fixture")
+    data, _ = hosted_manifest(identifier)
+    if hashlib.sha256(data).hexdigest() != observed["manifest_sha256"]:
+        raise ValueError("DEV manifest changed while capturing the browser fixture")
+    (output / "versions").mkdir(parents=True)
+    (output / "index.html").write_bytes(fetch("index.html", revalidate=True))
+    (output / "current.json").write_bytes(pointer)
+    (output / "versions" / f"{identifier}.json").write_bytes(data)
 
 
 class LiveAssets:
@@ -127,12 +144,6 @@ class LiveAssets:
         elif prior is not None and target.read_bytes() != prior:
             raise ValueError(f"Two frontend generations disagree about {name}")
         return target
-
-
-def unchanged(stage, observed):
-    return bool(observed.get("release_identity") == stage["release_identity"]
-                and observed["snapshot_id"] == stage["snapshot_id"]
-                and observed["manifest_sha256"] == stage["manifest_sha256"])
 
 
 if __name__ == "__main__":

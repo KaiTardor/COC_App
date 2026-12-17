@@ -39,8 +39,17 @@ Para validar la compatibilidad con un release anterior del mismo snapshot, defin
 
 ## Publicación y reversión
 
-1. Ejecuta manualmente **web-publication-dev** en `experiment/web-serving-poc`, con `source=latest` o un ID fijado. El entorno `cloudflare-dev` requiere aprobación. El workflow valida el release activo y selecciona su snapshot como predecesor cuando es anterior; para una repetición prefiere el predecesor que ya se sirve. Un ID anterior al que está activo requiere una reversión aprobada.
-2. El SHA-256 del release cubre cada ruta y sus bytes, más la configuración de Wrangler. El workflow vuelve a comprobar la versión activa antes de operar. Si la identidad registrada en la versión activa y el puntero coinciden, verifica el sitio y registra `skipped_unchanged`. En otro caso, publica y comprueba la entrada, los manifiestos retenidos y sus blobs globales. El resumen distingue el release solicitado, el objetivo de reversión y el observado al terminar.
-3. En una reversión aprobada, usa la versión de Worker capturada antes del despliegue y verifica que quede al 100 % y que el puntero y su hash coincidan con el registro. Guarda la versión más nueva antes de revertir para poder restaurarla con otra acción aprobada. Un rollback real puede retirar archivos que se incorporaron después de su versión objetivo; comprueba el alcance y las sesiones abiertas antes de la prueba. `web/frontend/tests/dev-lifecycle.mjs` solo observa la transición; no despliega.
+Ejecuta manualmente **web-publication-dev** en `experiment/web-serving-poc`, con `source=latest` o un ID fijado. Todas las operaciones requieren aprobación de `cloudflare-dev`. El workflow comprueba el catálogo y el Worker de DEV; un snapshot anterior al activo requiere una reversión.
+
+| Operación | Resultado esperado |
+|---|---|
+| `validate` | Ejecuta los tests de Python y Playwright en el runner; regenera con el mismo Gold validado y comprueba el SHA-256 de todas las rutas y de la configuración de Wrangler. No despliega. |
+| `fail-before` / `fail-stage` | Solicita un snapshot inexistente o impone un límite de un archivo. Solo pasa si se observa el fallo esperado y se confirma que el release activo no cambió. |
+| `publish` / `no-op` | `publish` valida y publica solo si cambia el release; `no-op` comprueba que la identidad y el puntero coincidan sin activar un Worker. Para probar recuperación, ejecuta `publish` tras un fallo controlado. Selecciona `watch_browser` al avanzar a un snapshot nuevo para mantener una pestaña abierta durante la transición. |
+| `rollback-restore` | Requiere la versión, el snapshot y el hash del manifiesto del objetivo capturado en un registro. La aprobación autoriza las dos transiciones DEV. Comprueba el objetivo activo al 100 %, restaura la versión original y verifica ambos resultados. Un rollback puede retirar archivos que se incorporaron después de la versión objetivo. |
+
+El runner exige 7 GiB libres antes de preparar los paquetes, usa una carpeta desechable y borra los intermedios conforme avanza. `validate` elimina el primer sitio antes de regenerarlo; los datos Gold verificados se reutilizan solo en el mismo job. El paso final limpia los paquetes incluso si hay un fallo. El artefacto `dev-evidence` conserva informes, punteros y manifiestos públicos durante 14 días. Los datos y las credenciales se quedan fuera del repositorio y de los artefactos.
+
+Pendiente: confirmación manual del propietario sobre la revocación de la sesión OAuth local de Wrangler expuesta en el diagnóstico anterior. El workflow utiliza únicamente las credenciales del entorno DEV.
 
 Los informes históricos y capturas anteriores se conservan en Git (`git show bd9b85c:web/PHASE7B.md`). Consulta los [límites de Static Assets](https://developers.cloudflare.com/workers/platform/limits/#static-assets) al revisar el presupuesto.

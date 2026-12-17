@@ -8,8 +8,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from .contract import encode
-from .ci.live_dev import LiveAssets, unchanged
+from .ci.live_dev import LiveAssets
 from .dev_release import capacity, load, release_identity, stage_release, validate
+from .ops import unchanged
 
 
 SNAPSHOT = "20261206T175618Z-49a848df"

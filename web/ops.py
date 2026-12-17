@@ -26,6 +26,12 @@ def check_environment(environment, catalog, worker):
     return expected
 
 
+def unchanged(stage, observed):
+    return bool(observed.get("release_identity") == stage["release_identity"]
+                and observed["snapshot_id"] == stage["snapshot_id"]
+                and observed["manifest_sha256"] == stage["manifest_sha256"])
+
+
 def record(environment, snapshot_id, published_at, deployment, assets, gzip_bytes, reused,
            generation_seconds, deployment_seconds, validation, failed=None):
     if not SNAPSHOT.fullmatch(snapshot_id):
@@ -83,6 +89,9 @@ def summary(entry):
     state = "Failed" if entry.get("failure") else {
         "skipped_unchanged": "Skipped · desired release already active",
         "deployed": "Deployed",
+        "validated": "Validated · no deployment performed",
+        "controlled_failure": "Controlled failure verified · active release unchanged",
+        "rolled_back_restored": "DEV rollback and restoration verified",
     }.get(entry.get("result"), "Succeeded")
     lines = [
         f"## Web publication · {entry.get('environment', 'unknown')}",
@@ -97,6 +106,7 @@ def summary(entry):
         ("Actions run", f"#{entry['actions_run_id']}" if entry.get("actions_run_id") else None),
         ("Actions run URL", entry.get("actions_run_url")),
         ("Catalog", entry.get("catalog")),
+        ("Operation", entry.get("operation")),
         ("Requested source", entry.get("requested_source")),
         ("Requested snapshot", entry.get("requested_snapshot")),
         ("Staged snapshot", entry.get("snapshot_id")),
@@ -105,6 +115,7 @@ def summary(entry):
         ("Web published", entry.get("web_published_at")),
         ("Rollback target", _rollback_text(entry.get("rollback_target"))),
         ("Observed active release", _rollback_text(entry.get("active_release"))),
+        ("Controlled failure", entry.get("expected_failure")),
         ("Desired release SHA-256", entry.get("desired_release_identity")),
         ("Retained snapshots", ", ".join(entry.get("retained_snapshots", []))),
         ("Assets", entry.get("assets")),

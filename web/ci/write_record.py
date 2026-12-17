@@ -10,7 +10,7 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 
-from web.ci.live_dev import unchanged
+from web.ops import unchanged
 
 
 def env(name, default=""):
@@ -42,15 +42,34 @@ def build_entry():
     else:
         deployment_seconds = None
 
+    operation = env("DEV_OPERATION", "publish")
     failed = env("FAILED_STEP") or None
+    expected_failure = None
+    result = "skipped_unchanged" if skipped else "deployed"
     expected_version = (before or {}).get("web_deployment") if skipped else deployment
-    if not failed and not (
+    verified = (
         verify_ok and stage and before and after and unchanged(stage, after)
         and expected_version == after["web_deployment"]
-    ):
+    )
+    if operation == "validate":
+        verified = verify_ok and stage and before and before == after
+        result = "validated"
+    elif operation in ("fail-before", "fail-stage"):
+        expected_step = {"fail-before": "Gold snapshot download or validation failed",
+                         "fail-stage": "Release staging failed"}[operation]
+        verified = env("EXPECTED_FAILURE") == "true" and failed == expected_step and before and before == after
+        if verified:
+            expected_failure, failed = failed, None
+        result = "controlled_failure"
+    elif operation == "rollback-restore":
+        trial = read_evidence(base / "rollback-trial.json") or {}
+        verified = before and before == after == trial.get("restored") and trial.get("rolled_back")
+        result = "rolled_back_restored"
+    if not failed and not verified:
         failed = "Publication evidence incomplete or active release did not match"
     entry = {
         "environment": "dev",
+        "operation": operation,
         "requested_source": env("REQUESTED_SOURCE") or None,
         "requested_snapshot": env("SNAPSHOT_ID") or None,
         "snapshot_id": snapshot_id,
@@ -61,9 +80,14 @@ def build_entry():
         "reused_assets": stage.get("reused_assets"),
         "generation_seconds": None,
         "deployment_seconds": deployment_seconds,
-        "validation": "failed" if failed else "Staged release and hosted checks passed",
+        "validation": "failed" if failed else {
+            "controlled_failure": "Expected failure and unchanged active release verified",
+            "validated": "Deterministic restaging, integration, and unchanged active release verified",
+            "rolled_back_restored": "Hosted rollback and restoration verified",
+        }.get(result, "Staged release and hosted checks passed"),
         "failure": failed,
-        "result": "failed" if failed else "skipped_unchanged" if skipped else "deployed",
+        "expected_failure": expected_failure,
+        "result": "failed" if failed else result,
         "active_release": after,
         "desired_release_identity": stage.get("release_identity"),
     }

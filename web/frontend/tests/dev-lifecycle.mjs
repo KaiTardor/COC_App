@@ -1,8 +1,9 @@
 // Open a browser before a separately approved DEV rollout and observe it through the switch.
 import assert from 'node:assert/strict'
+import { writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright'
 
-const [origin, previous, next] = process.argv.slice(2)
+const [origin, previous, next, readyFile] = process.argv.slice(2)
 const snapshot = /^\d{8}T\d{6}Z-[a-f0-9]{8}$/u
 assert.equal(origin, 'https://clanreport-web-dev.clanreport.workers.dev')
 assert(snapshot.test(previous) && snapshot.test(next) && next > previous)
@@ -10,6 +11,7 @@ assert(snapshot.test(previous) && snapshot.test(next) && next > previous)
 const browser = await chromium.launch({ executablePath: process.env.CLAN_CHROMIUM || undefined })
 try {
   const page = await browser.newPage()
+  await page.addInitScript(() => localStorage.setItem('clanreport.locale', 'en'))
   const pointer = async () => (await page.request.get(`${origin}/current.json`)).json()
   assert.equal((await pointer()).snapshot_id, previous)
   const oldManifest = await (await page.request.get(`${origin}/versions/${previous}.json`)).json()
@@ -23,6 +25,7 @@ try {
   await page.goto(origin)
   await page.getByTestId('snapshot').waitFor()
   assert((await page.getByTestId('snapshot').textContent()).includes(previous))
+  if (readyFile) await writeFile(readyFile, previous)
   console.log(`Browser pinned to ${previous}; waiting for the approved rollout of ${next}`)
   await page.waitForFunction(async id => {
     const response = await fetch('/current.json', { cache: 'no-store' })
