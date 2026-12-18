@@ -31,7 +31,8 @@ test('clan tabs, scoped historical rows, roster and matchup filters', async ({ p
   await expect(page.getByRole('heading', { name: 'CWL division history' })).toBeVisible()
   await page.getByRole('button', { name: 'Reset filters', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'CWL division history' })).toBeVisible()
-  await expect(page.getByLabel('Season')).toHaveValue('')
+  await expect(page.getByRole('region', { name: 'Filters' })
+    .getByRole('combobox', { name: 'Season', exact: true })).toHaveValue('')
 })
 
 test('player attack, defense, weighted benchmarks and individual history', async ({ page }) => {
@@ -110,6 +111,10 @@ for (const [mode, viewport] of [['desktop', { width: 1440, height: 900 }], ['mob
   test(`major public sections are responsive · ${mode}`, async ({ page }) => {
     await page.setViewportSize(viewport)
     const group = data.groups[0]
+    // Chart alternatives also contain rows, but start collapsed by design.
+    const tables: Record<string, string> = {
+      cwl: 'Division coverage', group: 'Observed group participants', rankings: 'Ranking results',
+    }
     for (const [section, url] of [
       ['home', '/'], ['clans', `/clan/${encodeURIComponent(data.profiles.clan.tag)}`],
       ['players', `/player/${encodeURIComponent(data.profiles.player.tag)}`],
@@ -120,7 +125,8 @@ for (const [mode, viewport] of [['desktop', { width: 1440, height: 900 }], ['mob
       await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
       await expect(page.getByTestId('snapshot')).toContainText(data.snapshot)
       if (section === 'clans' || section === 'players') await expect(page.locator('figure svg').first()).toBeVisible()
-      if (['cwl', 'group', 'rankings'].includes(section)) await expect(page.locator('tbody tr').first()).toBeVisible()
+      if (tables[section]) await expect(page.getByRole('table', { name: tables[section], exact: true })
+        .locator('tbody tr').first()).toBeVisible()
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width)
       if (screenshots) await page.screenshot({ path: join(screenshots, `${mode}-${section}.png`), animations: 'disabled' })
     }

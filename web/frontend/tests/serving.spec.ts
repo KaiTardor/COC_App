@@ -121,15 +121,20 @@ test('mobile layout, locale switch, direct profiles and chart alternatives', asy
     await expect(page.getByTestId('profile-id')).toHaveText(oracle.profiles[kind].id)
     await expect(page.locator('figure svg').first()).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
-    const table = page.locator('figure details').first()
-    await table.locator('summary').click()
-    await expect(table.locator('li').first()).toBeVisible()
-    await table.locator('summary').click()
+    const chart = page.locator('figure').filter({ has: page.getByText('Datos del gráfico', { exact: true }) }).first()
+    const toggle = chart.getByText('Datos del gráfico', { exact: true })
+    const table = chart.locator('table')
+    await expect(table).toBeHidden()
+    await toggle.click()
+    await expect(table.locator('tbody tr').first()).toBeVisible()
+    await toggle.click()
+    await expect(table).toBeHidden()
     if (output) await page.screenshot({ path: join(output, `${kind}-mobile.png`), fullPage: true })
     if (kind === 'player') {
       expect(loaded).not.toContain(historyUrl)
       await page.getByRole('button', { name: 'Ver historial' }).click()
-      await page.getByRole('button', { name: 'Ataques individuales capturados' }).click()
+      await expect(page.getByRole('table', { name: 'Historial de ataques', exact: true })
+        .locator('tbody tr').first()).toBeVisible()
       await expect.poll(() => loaded.includes(historyUrl)).toBe(true)
     }
     page.off('request', record)
@@ -199,7 +204,14 @@ test('null and zero do not tie; public responses contain no configuration', asyn
   for (const path of ['/', '/current.json', `/versions/${oracle.id}.json`, ...bundles]) {
     const response = await request.get(path)
     expect(response.ok()).toBe(true)
-    expect(await response.text()).not.toMatch(/databricks_(?:host|token)|https?:\/\/[^/"'\s]*databricks\.(?:net|com)|coc.activation|client_secret|\/Volumes\//i)
+    const body = await response.text()
+    const audited = /^\/assets\/[^/]+\.js$/u.test(path)
+      ? body.replace(/(["'`])https:\/\/coc-activation-dev\.clanreport\.workers\.dev\/request\1/gu, '""')
+      : body
+    // Keep checking the entire response; only the exact anonymous DEV URL is public.
+    const privateConfig = /databricks_(?:host|token)|https?:\/\/[^/"'\s]*databricks\.(?:net|com)|coc.activation|client_secret|dapi[a-f0-9]{32}\b|\/Volumes\//i
+    // Report the offending path without writing potentially private bytes to CI logs.
+    expect(privateConfig.test(audited), `Private configuration in ${path}`).toBe(false)
   }
 })
 
