@@ -186,22 +186,19 @@ function App() {
       if (Math.abs(window.scrollY - desired!) < 2) { restoring = false; resize.disconnect(); remember() }
     })
     const interrupt = () => { restoring = false; resize.disconnect(); remember() }
-    const rememberLink = (event: MouseEvent) => {
-      if (event.target instanceof Element && event.target.closest('a[href]')) remember()
-    }
     if (restoring) resize.observe(document.getElementById('content')!)
     else if (navigationType === 'PUSH' && changedPath && !location.hash) window.scrollTo(0, 0)
     if (!restoring) remember()
     window.addEventListener('scroll', remember, { passive: true })
     window.addEventListener('wheel', interrupt, { passive: true })
     window.addEventListener('touchstart', interrupt, { passive: true })
-    document.addEventListener('click', rememberLink, true)
+    document.addEventListener('click', remember, true)
     return () => {
       resize.disconnect()
       window.removeEventListener('scroll', remember)
       window.removeEventListener('wheel', interrupt)
       window.removeEventListener('touchstart', interrupt)
-      document.removeEventListener('click', rememberLink, true)
+      document.removeEventListener('click', remember, true)
     }
   }, [location.key, location.pathname, location.hash, location.state, navigationType])
   function changeLanguage(nextLang: Lang) {

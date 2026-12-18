@@ -13,6 +13,7 @@ from app.services.database import connection
 
 from .benchmark import json_records
 from .contract import encode, pinned_snapshot
+from .equivalent import REFERENCE
 from .optimize import Blobs, load
 from .publish import public_audit
 
@@ -156,7 +157,8 @@ LEAGUE_LINEUPS = """
     select strftime(w.month_start_date, '%Y-%m'), d.division_id::varchar, d.division_name,
            w.town_hall_level, count(*),
            sum(w.attacks_used) filter (where w.attacks_available is not null)::bigint,
-           sum(w.attacks_available) filter (where w.attacks_used is not null)::bigint
+           sum(w.attacks_available) filter (where w.attacks_used is not null)::bigint,
+           count(*) filter (where w.attacks_used is not null and w.attacks_available is not null)
     from fct_war_player_participation w
     join dim_cwl_group g using (id_group)
     join dim_division d on g.id_division = d.id_division
@@ -261,7 +263,9 @@ def build_views(snapshot, blobs, legacy=False):
                 for row in rows:
                     if row["clan_tag"]:
                         by_clan.setdefault(row["clan_tag"], []).append(
-                            {name: group[name] for name in ("month", "group_key", "division_name", "names", "wars", "rounds", "clans")})
+                            {**{name: group[name] for name in ("month", "group_key", "division_name", "names", "wars", "rounds", "clans")},
+                             **({"links": [[item["clan_name"], item["clan_tag"]]
+                                           for item in rows if item["clan_tag"]][:2]} if not legacy else {})})
                 yield key, {**group, "participants": rows}
         if legacy:
             index("groups", group_values(), 128)
@@ -271,7 +275,7 @@ def build_views(snapshot, blobs, legacy=False):
             return public
         adaptive("groups", group_values(), 160)
         adaptive("clan-groups", by_clan.items(), 160)
-        for name, (target, sql) in DATASETS.items():
+        for name, (target, sql) in {**DATASETS, "equivalent-attacks": (256, REFERENCE)}.items():
             fields = []
 
             def compact():

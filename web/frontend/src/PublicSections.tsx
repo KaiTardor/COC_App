@@ -7,7 +7,7 @@ import { Distribution, Matrix, Plot } from './plots'
 import { LeagueAnalysis } from './LeagueAnalysis'
 import type { LeagueAnalytics } from './LeagueAnalysis'
 import { rateColumn } from './WarResults'
-import { allowed, attackUseColumn, badgeUrl, Cards, column, copy, DataTable, divisionLabel, Empty, entityUrl, Filters, fmt, Info, preferredSeason, seasonLabel, Select, Share, Status,
+import { allowed, attackUseColumn, badgeUrl, Cards, column, copy, DataTable, divisionLabel, Empty, EntityName, Filters, fmt, Info, preferredSeason, seasonLabel, Select, Share, Status,
   useResource, useSelection } from './ui'
 import type { ViewProps } from './ui'
 
@@ -91,7 +91,7 @@ export function Coverage({ snapshot, lang }: ViewProps) {
           'La cobertura se refiere a guerras observadas en los datos. Puede haber capturas parciales.')}
         rows={normal} columns={[c('season', 'Season', 'Temporada'), c('wars', 'Wars', 'Guerras'),
           c('with_attacks', 'With attacks', 'Con ataques'), c('with_players', 'With participants', 'Con participantes'),
-          c('collective_only', 'Collective only', 'Solo resultados de clan')]} />
+          { ...c('collective_only', 'Collective only', 'Solo resultados de clan'), hidden: true }]} />
     </>)}
     {mode !== 'normal' && <Link to="/cwl">{t('Explore CWL seasons and divisions', 'Explorar temporadas y divisiones de CWL')}</Link>}
     <details className="panel space-y-3"><summary>{t('Performance sample detail', 'Detalle de rendimiento de la muestra')}</summary>
@@ -151,7 +151,8 @@ export function Leagues({ snapshot, lang }: ViewProps) {
           {byDivision && <Select label={t('Division', 'División')} value={division} onChange={value => filters.update({ division: value })}
             options={[['', t('All', 'Todas')], ...divisions.map(row => [row.division_id, divisionLabel(lang, row.division_name)] as [string, string])]} />}
           <Share lang={lang} compact selection={{ temporada: month, division, ronda: roundFilter, pestana: byDivision ? 'divisiones' : 'resumen',
-            metrica: filters.get('metrica') ?? '', ataque: filters.get('ataque') ?? '', defensa: filters.get('defensa') ?? '' }} />
+            metrica: filters.get('metrica') ?? '', ataque: filters.get('ataque') ?? '', defensa: filters.get('defensa') ?? '',
+            comparar_div: filters.get('comparar_div') ?? '' }} />
         </Filters>
         {!data.value ? <Status lang={lang} error={data.error} retry={data.retry} /> : !byDivision ? <>
           <Cards values={[[t('Observed groups', 'Grupos observados'), fmt(lang, sum(data.value.coverage, 'groups'))],
@@ -174,6 +175,7 @@ export function Leagues({ snapshot, lang }: ViewProps) {
           <div className="grid gap-4 md:grid-cols-2">
             <Plot lang={lang} title={t('Stars per attack by round', 'Estrellas por ataque y ronda')} rows={rounds}
               x="round_number" y="avg_stars" selected={roundFilter ? { category: roundFilter } : undefined}
+              detail={row => `${t('Attacks analyzed', 'Ataques analizados')}: ${fmt(lang, typeof row.sample === 'number' ? row.sample : null)}`}
               onSelect={selection => { if (selection.category) filters.update({ ronda: roundFilter === selection.category ? '' : selection.category }) }} />
             <Plot lang={lang} title={t('Available and used attacks', 'Ataques disponibles y usados')}
               rows={rounds.flatMap(row => [{ ...row, attacks: row.used, measure: t('Used', 'Usados') },
@@ -237,9 +239,9 @@ export function LeagueGroup({ snapshot, lang }: ViewProps) {
           'La clasificación oficial del grupo no está disponible en el histórico.')}</p>
         <DataTable lang={lang} title={t('Observed group participants', 'Participantes observados del grupo')} rows={row.participants}
           columns={[{ key: 'clan_name', title: 'Clan', render: item =>
-            <Link className="entity-cell" to={entityUrl('clan', String(item.clan_tag))}>
-              <img src={badgeUrl(item.badge_url) ?? neutralShield} width="24" height="24" alt="" />{item.clan_name ?? item.clan_tag}
-            </Link> }, { key: 'clan_tag', title: 'Tag' }, c('wars', 'Observed wars', 'Guerras observadas')]} />
+            <span className="entity-cell"><img src={badgeUrl(item.badge_url) ?? neutralShield} width="24" height="24" alt="" />
+              <EntityName kind="clan" tag={item.clan_tag}>{item.clan_name}</EntityName>
+            </span> }, { key: 'clan_tag', title: 'Tag', hidden: true }, c('wars', 'Wars', 'Guerras')]} />
         <Share lang={lang} />
       </>}
   </>

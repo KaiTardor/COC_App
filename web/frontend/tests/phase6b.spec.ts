@@ -137,16 +137,16 @@ test('CWL roster season, Town Hall, sorting and search remain shareable', async 
   await expect(page).toHaveURL(/jugadores=cwl/u)
   const table = page.getByRole('table', { name: 'Clan player performance' })
   await expect(table).toBeVisible()
-  for (const heading of ['Participations', 'Used / available', 'Average destruction (%)']) {
+  for (const heading of ['Part.', 'Attacks', 'Destr. %']) {
     await expect(table.getByRole('columnheader', { name: heading })).toBeVisible()
   }
   if (chosenTH) {
-    const levels = await table.locator('tbody tr td:nth-child(3)').allTextContents()
+    const levels = await table.locator('tbody tr td:nth-child(2)').allTextContents()
     expect(levels.every(value => value === chosenTH)).toBe(true)
   }
   const values = async () => (await table.locator('tbody tr td:last-child').allTextContents())
-    .map(value => value === '—' ? null : Number(value.replace(',', ''))).filter(value => value !== null) as number[]
-  const destruction = table.getByRole('columnheader', { name: 'Average destruction (%)' }).getByRole('button')
+    .map(value => value === '—' ? null : Number(value.split('%')[0].replace(',', ''))).filter(value => value !== null) as number[]
+  const destruction = table.getByRole('columnheader', { name: 'Destr. %' }).getByRole('button')
   await destruction.click()
   let sorted = await values()
   expect(sorted).toEqual([...sorted].sort((a, b) => a - b))

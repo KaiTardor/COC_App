@@ -53,7 +53,7 @@ test('direct ranking matches DuckDB and invalid URL filters recover', async ({ p
   await page.goto(rankingUrl(entry.filter))
   const row = page.locator('tbody tr').first()
   await expect(row.locator('td').first()).toHaveText(String(entry.rows[0].position))
-  await expect(row.locator('td').nth(2)).toHaveText(String(entry.rows[0].tag))
+  await expect(row.getByRole('link')).toHaveAttribute('href', `/player/${encodeURIComponent(String(entry.rows[0].tag))}?origen=rankings`)
   await expect(page.locator('tbody tr')).toHaveCount(Math.min(10, entry.rows.length))
   if (output) await page.screenshot({ path: join(output, 'rankings-desktop.png'), fullPage: false })
   await row.getByRole('link').click()

@@ -12,6 +12,11 @@ export const fmt = (lang: Lang, value: number | null, digits = 2) =>
   value === null ? '—' : new Intl.NumberFormat(lang, { maximumFractionDigits: digits }).format(value)
 export const percent = (lang: Lang, value: number | null) => value === null ? '—' :
   new Intl.NumberFormat(lang, { style: 'percent', maximumFractionDigits: 2 }).format(value / 100)
+export function signedDifference(lang: Lang, value: number | null, percentage: boolean) {
+  if (value === null) return '—'
+  const result = new Intl.NumberFormat(lang, { maximumFractionDigits: 2, signDisplay: 'exceptZero' }).format(Math.abs(value) < .005 ? 0 : value)
+  return `${result}${percentage ? ' pp' : ''}`
+}
 export const badgeUrl = (value: unknown) => typeof value === 'string' &&
   /^https:\/\/api-assets\.clashofclans\.com\/badges\//u.test(value) ? value : null
 export function seasonLabel(lang: Lang, season: string) {
@@ -81,16 +86,18 @@ export function Icon({ name }: { name: keyof typeof iconPaths }) {
     strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={iconPaths[name]} /></svg>
 }
 
-export function Filters({ lang, children, onReset, info, chips }: {
-  lang: Lang; children: ReactNode; onReset: () => void; info?: ReactNode; chips?: ReactNode
+export function Filters({ lang, children, onReset, info, chips, headerActions }: {
+  lang: Lang; children: ReactNode; onReset: () => void; info?: ReactNode; chips?: ReactNode; headerActions?: ReactNode
 }) {
   const title = copy(lang, 'Filters', 'Filtros')
   const reset = copy(lang, 'Reset filters', 'Restablecer filtros')
-  return <section className="panel compact-filters" aria-label={title}>
-    <div className="filter-row">{children}<div className="filter-actions">
+  const actions = <div className="filter-actions">{headerActions}
       <button type="button" className="icon-action" aria-label={reset} data-label={reset} onClick={onReset}><Icon name="reset" /></button>
       {info && <Info label={copy(lang, 'Filter scope', 'Alcance de los filtros')}>{info}</Info>}
-    </div></div>{chips}
+    </div>
+  return <section className="panel compact-filters" aria-label={title}>
+    {headerActions ? <><div className="panel-heading filter-heading"><strong>{title}</strong>{actions}</div>{children}</>
+      : <div className="filter-row">{children}{actions}</div>}{chips}
   </section>
 }
 
@@ -187,7 +194,7 @@ const csvCell = (value: unknown) => {
 }
 
 export type Column = {
-  key: string; title: string; render?: (row: Row) => ReactNode; exportValue?: (row: Row) => Cell; hidden?: boolean
+  key: string; title: string; render?: (row: Row) => ReactNode; exportValue?: (row: Row) => Cell; hidden?: boolean; export?: boolean
 }
 export function attackUseColumn(lang: Lang, used = 'used', available = 'available'): Column {
   return {
@@ -204,9 +211,16 @@ export const column = (key: string, en: string, es: string, lang: Lang): Column 
       : key === 'result' ? row => row[key] === 'win' ? copy(lang, 'Win', 'Victoria')
         : row[key] === 'lose' ? copy(lang, 'Loss', 'Derrota') : row[key] === 'tie' ? copy(lang, 'Tie', 'Empate') : '—'
         : undefined })
+export function EntityName({ kind, tag, children, state, search = '' }: {
+  kind: Kind; tag: Cell | undefined; children: ReactNode; state?: unknown; search?: string
+}) {
+  return typeof tag === 'string' && /^#[A-Z0-9]+$/u.test(tag)
+    ? <Link className="entity-link" to={entityUrl(kind, tag) + search} state={state}>{children ?? tag}</Link>
+    : <>{children ?? '—'}</>
+}
+
 export const linkedColumn = (key: string, title: string, kind: Kind, tag: string): Column => ({
-  key, title, render: row => typeof row[tag] === 'string'
-    ? <Link to={entityUrl(kind, row[tag])}>{row[key] ?? row[tag]}</Link> : row[key] ?? '—',
+  key, title, render: row => <EntityName kind={kind} tag={row[tag]}>{row[key]}</EntityName>,
 })
 
 export const TABLE_SEARCH_MIN_ROWS = 13
@@ -257,8 +271,9 @@ function Table({ lang, title, rows, columns, searchText, compact = false, fixed 
   }, [storage, sort, index, query])
   useEffect(() => { if (page !== index) setPage(index) }, [page, index])
   function download() {
-    const text = [columns.map(col => csvCell(col.title)).join(','),
-      ...ordered.map(row => columns.map(col => csvCell(col.exportValue ? col.exportValue(row) : row[col.key])).join(','))].join('\r\n')
+    const exported = columns.filter(col => col.export !== false)
+    const text = [exported.map(col => csvCell(col.title)).join(','),
+      ...ordered.map(row => exported.map(col => csvCell(col.exportValue ? col.exportValue(row) : row[col.key])).join(','))].join('\r\n')
     const url = URL.createObjectURL(new Blob(['\uFEFF', text], { type: 'text/csv;charset=utf-8' }))
     const anchor = Object.assign(document.createElement('a'), { href: url, download: 'clanreport.csv' })
     anchor.click()

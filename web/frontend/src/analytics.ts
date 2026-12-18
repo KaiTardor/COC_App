@@ -81,22 +81,14 @@ export function roster(rows: Row[]) {
   return group(rows, ['tag', 'player', 'observed_th'], members => {
     const stars = sum(members, 'stars')
     const sample = sum(members, 'sample')
+    const measured = sum(members, 'measured')
     return { stars, sample, avg_stars: ratio(stars, sample), triple_rate: ratio(sum(members, 'triples'), sample, 100),
       participations: sum(members, 'participations'),
       used: sum(members, 'attacks_used'), available: sum(members, 'attacks_available'),
       usage: ratio(sum(members, 'eligible_used'), sum(members, 'eligible_available'), 100),
-      destruction: ratio(sum(members, 'destruction_sum'), sum(members, 'measured')) }
+      measured, destruction: ratio(sum(members, 'destruction_sum'), measured) }
   }).sort((a, b) => Number(a.stars === null) - Number(b.stars === null)
     || Number(b.stars) - Number(a.stars) || Number(a.sample === null) - Number(b.sample === null)
     || Number(b.sample) - Number(a.sample) || (String(a.tag) < String(b.tag) ? -1 : String(a.tag) > String(b.tag) ? 1 : 0)
   )
-}
-
-export function benchmark(rows: Row[]) {
-  return group(rows, ['war_type'], cells => {
-    const matched = sum(cells, 'matched') ?? 0
-    return { total: sum(cells, 'total'), matched, peers: sum(cells, 'peers'),
-      player_rate: matched >= 5 ? ratio(sum(cells, 'own_triples'), matched, 100) : null,
-      peer_rate: matched >= 5 ? ratio(sum(cells, 'peer_triples'), matched, 100) : null }
-  })
 }

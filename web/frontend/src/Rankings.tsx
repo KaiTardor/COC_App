@@ -1,8 +1,8 @@
 import { useEffect } from 'react'
-import { Link, useLocation, useSearchParams } from 'react-router-dom'
+import { useLocation, useSearchParams } from 'react-router-dom'
 import neutralShield from '../../../app/static/neutral-shield.svg'
 import type { RankFilter, Row, Scopes } from './data'
-import { allowed, badgeUrl, Cards, copy, DataTable, divisionLabel, Empty, entityUrl, Filters, fmt, Info, percent, preferredSeason,
+import { allowed, badgeUrl, Cards, copy, DataTable, divisionLabel, Empty, EntityName, Filters, fmt, Info, percent, preferredSeason,
   readPreference, seasonLabel, Select, Share, Status, useResource, writePreference } from './ui'
 import type { ViewProps } from './ui'
 
@@ -110,7 +110,10 @@ export default function Rankings({ snapshot, lang }: ViewProps) {
         <button aria-pressed={mode === 'cwl'} onClick={() => switchScope('cwl', saved('cwl-kind') || 'player')}>CWL</button>
         <button aria-pressed={mode === 'normal'} onClick={() => switchScope('normal', 'player')}>{t('Normal wars', 'Guerras normales')}</button>
       </div>
-      <Filters lang={lang} onReset={reset} info={context}>
+      <Filters lang={lang} onReset={reset} info={`${context}. ${population}`}
+        headerActions={<Share lang={lang} compact selection={{ ...selected, pestana: mode, modalidad: mode, temporada: season.slice(0, 7),
+          tipo: kind === 'clan' ? 'clanes' : 'jugadores', metrica: metric, minimo: String(minimum), ataque: attack, defensa: defense }} />}>
+        <div className="ranking-filter-row ranking-filter-primary">
           {mode === 'cwl' && <Select label={t('Entity', 'Entidad')} value={kind}
             options={[[ 'player', t('Players', 'Jugadores')], ['clan', t('Clans', 'Clanes')]]} onChange={value => switchScope(mode, value)} />}
           <Select label={t('Season', 'Temporada')} value={season} options={seasons.map(value => [value, seasonLabel(lang, value)])}
@@ -119,6 +122,8 @@ export default function Rankings({ snapshot, lang }: ViewProps) {
             [value, value ? divisionLabel(lang, names?.[value] ?? value) : t('All', 'Todas')])} onChange={value => update({ division: value })} />}
           <Select label={t('Metric', 'Métrica')} value={metric} options={choices.map(value =>
             [value, metrics[value as keyof typeof metrics][lang === 'es' ? 1 : 0]])} onChange={value => update({ metric: value })} />
+        </div>
+        <div className="ranking-filter-row ranking-filter-secondary">
           {kind === 'player' && <>
             <Select label={t('Attacker Town Hall', 'Ayuntamiento atacante')} value={attack} options={attackers.map(value => [value, `TH ${value}`])}
               onChange={value => update({ pair: value })} />
@@ -135,8 +140,7 @@ export default function Rankings({ snapshot, lang }: ViewProps) {
                 }} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }} />
               <datalist id="rank-sample-presets">{presets.map(value => <option key={value} value={value} />)}</datalist>
             </label>
-            <Share lang={lang} compact selection={{ ...selected, pestana: mode, modalidad: mode, temporada: season.slice(0, 7),
-              tipo: kind === 'clan' ? 'clanes' : 'jugadores', metrica: metric, minimo: String(minimum), ataque: attack, defensa: defense }} />
+        </div>
       </Filters>
       {!season ? <Empty lang={lang} message={t('No seasons with sufficient observations', 'No hay temporadas con observaciones suficientes')} />
         : options.error ? <Status lang={lang} error retry={options.retry} />
@@ -158,11 +162,11 @@ export default function Rankings({ snapshot, lang }: ViewProps) {
             searchText={kind === 'player' ? t('Search player', 'Buscar jugador') : t('Search clan', 'Buscar clan')} rows={rows} columns={[
             { key: 'position', title: t('Position', 'Posición') },
             { key: entityKey, title: kind === 'player' ? t('Player', 'Jugador') : 'Clan', render: row =>
-              <Link className="entity-cell" to={`${entityUrl(kind, String(row[tagKey]))}?origen=rankings`}
-                state={{ returnTo, returnEntry: state?.restoreEntry ?? key }}>
+              <span className="entity-cell">
                 {kind === 'clan' && <img src={badgeUrl(row.badge_url) ?? neutralShield} width="24" height="24" alt="" />}
-                {row[entityKey] ?? row[tagKey]}</Link> },
-            { key: tagKey, title: 'Tag' },
+                <EntityName kind={kind} tag={row[tagKey]} search="?origen=rankings" state={{ returnTo, returnEntry: state?.restoreEntry ?? key }}>
+                  {row[entityKey]}</EntityName></span> },
+            { key: tagKey, title: 'Tag', hidden: true },
             { key: 'sample', title: kind === 'player' ? t('Attacks', 'Ataques') : t('Wars', 'Guerras') },
             { key: measure, title: metricLabel, render: display },
           ]} />

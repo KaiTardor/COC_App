@@ -2,11 +2,12 @@ import { useEffect, useState } from 'react'
 import { Link, Navigate, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import neutralShield from '../../../app/static/neutral-shield.svg'
 import type { ClanHeader, Kind, PlayerHeader, Row } from './data'
-import { attackStats, benchmark, clanSummary, defenseStats, group, number, playerSummary, ratio, roster, selectRows, sum } from './analytics'
-import { Distribution, Matrix, Plot } from './plots'
+import { attackStats, clanSummary, defenseStats, group, number, playerSummary, ratio, roster, selectRows, sum } from './analytics'
+import { Distribution, Matrix, Plot, RosterScatter } from './plots'
 import type { PlotSelection } from './plots'
-import { calendarRows, NormalResults, rateColumn, ResultBalance, resultColumns, ResultRates, resultTimeline } from './WarResults'
-import { allowed, attackUseColumn, badgeUrl, Cards, column, copy, DataTable, divisionLabel, Empty, entityUrl, Favorite, Filters, fmt, Icon, Info, LimitedList, linkedColumn, percent, seasonLabel, Select, Share,
+import { calendarRows, NormalResults, outcomeColumns, outcomesInfo, rateColumn, ResultBalance, resultColumns, ResultRates, resultTimeline, warCountColumn } from './WarResults'
+import { differenceColumn, References } from './References'
+import { allowed, attackUseColumn, badgeUrl, Cards, column, copy, DataTable, divisionLabel, Empty, EntityName, entityUrl, Favorite, Filters, fmt, Icon, Info, LimitedList, linkedColumn, percent, seasonLabel, Select, Share,
   Status, useRecents, useResource, useSelection } from './ui'
 import type { Lang, ViewProps } from './ui'
 
@@ -21,7 +22,8 @@ const count = (rows: Row[], field: string) => rows.filter(row => number(row[fiel
 const monthRows = (rows: Row[]): Row[] => rows.map(row => ({ ...row, month: typeof row.month === 'string' ? row.month.slice(0, 7) : null }))
 const numeric = (lang: Lang, row: Row, field: string) => fmt(lang, number(row[field]))
 const rate = percent
-type GroupLink = { month: string; group_key: string; division_name: string | null; names: string[] | null; wars: number }
+type GroupLink = { month: string; group_key: string; division_name: string | null; names: string[] | null; wars: number
+  links?: [string | null, string][] }
 
 function History({ lang, kind, rows, resultFilter = '', roundFilter = '', format = '' }: {
   lang: Lang; kind: Kind; rows: Row[]; resultFilter?: string; roundFilter?: string; format?: string
@@ -31,7 +33,7 @@ function History({ lang, kind, rows, resultFilter = '', roundFilter = '', format
   const c = (key: string, en: string, es: string) => column(key, en, es, lang)
   const clanName = { ...linkedColumn('clan', 'Clan', 'clan', 'clan_tag'), render: (row: Row) =>
     <span className="entity-cell"><img src={badgeUrl(row.clan_badge) ?? neutralShield} width="22" height="22" alt="" />
-      {row.clan_tag ? <Link to={entityUrl('clan', String(row.clan_tag))}>{row.clan ?? row.clan_tag}</Link> : row.clan ?? '—'}</span> }
+      <EntityName kind="clan" tag={row.clan_tag}>{row.clan}</EntityName></span> }
   const title = format === 'normal' ? copy(lang, 'Normal war history', 'Historial de guerras normales')
     : format === 'cwl' ? copy(lang, 'CWL war history', 'Historial de guerras CWL') : copy(lang, 'War history', 'Historial de guerras')
   return <DataTable lang={lang} rows={visible} searchText={copy(lang, 'Search history', 'Buscar en el historial')} title={title}
@@ -39,11 +41,12 @@ function History({ lang, kind, rows, resultFilter = '', roundFilter = '', format
       'Solo guerras observadas en esta selección. Un guion indica que el valor no se registró.')} columns={[
     c('month', 'Season', 'Temporada'), ...(format ? [] : [c('war_type', 'War format', 'Modalidad')]),
     ...(format === 'normal' ? [] : [c('round_number', 'Round', 'Ronda')]), ...(kind === 'player' ? [
-      clanName, c('th', 'Observed TH', 'TH observado'),
+      clanName, c('th', 'TH', 'TH'),
     ] : [{ ...c('opponent', 'Opponent', 'Rival'), render: (row: Row) => <span className="entity-cell">
-      <img src={badgeUrl(row.opponent_badge) ?? neutralShield} width="22" height="22" alt="" />{row.opponent ?? '—'}</span> },
+      <img src={badgeUrl(row.opponent_badge) ?? neutralShield} width="22" height="22" alt="" />
+      <EntityName kind="clan" tag={row.opponent_tag}>{row.opponent}</EntityName></span> },
       c('result', 'Result', 'Resultado'), c('stars', 'Stars', 'Estrellas'),
-      c('destruction_pct', 'Destruction (%)', 'Destrucción (%)')]),
+      c('destruction_pct', 'Destr. (%)', 'Destr. (%)')]),
     ...(format !== 'normal' || count(visible, 'attacks_used') || count(visible, 'attacks_available')
       ? [attackUseColumn(lang, 'attacks_used', 'attacks_available')] : []),
   ]} />
@@ -106,7 +109,8 @@ function ProfileView({ snapshot, lang, kind, tag }: ViewProps & { kind: Kind; ta
   const month = allowed(filters.get('temporada')?.slice(0, 7) ?? null, ['', ...months])
   const requestMode = filters.get('modalidad')
   useEffect(() => {
-    const fields = ['pestana', 'temporada', 'modalidad', 'metrica', 'ataque', 'jugadores', 'jugadores_th', 'resultado', 'ronda', 'defensa', 'th_defensa']
+    const fields = ['pestana', 'temporada', 'modalidad', 'metrica', 'ataque', 'jugadores', 'jugadores_th', 'resultado', 'ronda', 'defensa', 'th_defensa',
+      'referencia', 'referencia_defensa', 'referencia_th', 'eficacia']
     if (fields.some(field => filters.params.has(field))) {
       filters.remember(Object.fromEntries(fields.filter(field => filters.params.has(field))
         .map(field => [field, filters.params.get(field)!])))
@@ -125,10 +129,16 @@ function ProfileView({ snapshot, lang, kind, tag }: ViewProps & { kind: Kind; ta
   const needsAttack = view === 'ataques' || view === 'ataque' || (kind === 'player' && view === 'resumen')
   const [extraKey, otherKey] = view === 'cwl' ? ['clan-cwl', 'clan-groups']
     : view === 'normal' ? ['clan-normal', null] : view === 'jugadores' ? ['roster', null]
-    : view === 'defensa' ? ['player-defense', null] : view === 'comparativas' ? ['peers', null]
+    : view === 'defensa' ? ['player-defense', null]
     : needsAttack ? [`${kind}-attacks`, null] : [null, null]
   const extra = useResource(signal => extraKey ? snapshot.view<Row[]>(extraKey, tag, signal) : Promise.resolve([]),
     [snapshot, extraKey, tag])
+  const equivalent = useResource(async signal => {
+    if (kind !== 'player' || (view !== 'defensa' && view !== 'comparativas')) return []
+    const rows = await snapshot.view<Row[]>('equivalent-attacks', tag, signal)
+    if (rows) return rows.filter(row => row.role === (view === 'defensa' ? 'defense' : 'attack'))
+    return view === 'comparativas' ? await snapshot.view<Row[]>('peers', tag, signal) ?? [] : []
+  }, [snapshot, tag, kind, view])
   const links = useResource(signal => otherKey ? snapshot.view<GroupLink[]>(otherKey, tag, signal) : Promise.resolve([]),
     [snapshot, otherKey, tag])
   // Clan capture rows are already normal-war-only and have no war_type column.
@@ -143,11 +153,16 @@ function ProfileView({ snapshot, lang, kind, tag }: ViewProps & { kind: Kind; ta
   const rosterTH = allowed(filters.get('jugadores_th'), ['', ...rosterTHValues])
   const rosterRows = rosterTH ? rosterSource.filter(row => String(row.observed_th) === rosterTH) : rosterSource
   const isRoster = kind === 'clan' && view === 'jugadores'
+  const players = isRoster ? roster(rosterRows) : []
   const scopeMode = isRoster ? rosterMode : mode
   const hideMode = kind === 'clan' && (view === 'cwl' || view === 'normal')
   const c = (key: string, en: string, es: string) => column(key, en, es, lang)
   const t = (en: string, es: string) => copy(lang, en, es)
-  const sampleText = (row: Row) => `n = ${fmt(lang, number(row.sample))}`
+  const sampleLabel = (label: string, value: Row[string]) => `${label}: ${fmt(lang, number(value))}`
+  const sampleText = (row: Row) => sampleLabel(view === 'defensa' ? t('Defenses analyzed', 'Defensas analizadas')
+    : t('Attacks analyzed', 'Ataques analizados'), row.sample)
+  const knownWars = (row: Row) => sampleLabel(t('Wars with known results', 'Guerras con resultado conocido'), row.sample)
+  const availableAttacks = (row: Row) => sampleLabel(t('Attack slots', 'Plazas de ataque'), row.available)
   const formatScope = scopeMode === 'cwl' ? t('CWL only', 'Solo CWL')
     : scopeMode === 'normal' ? t('Normal wars only', 'Solo guerras normales')
       : t('CWL and normal wars', 'Guerras CWL y normales')
@@ -234,7 +249,9 @@ function ProfileView({ snapshot, lang, kind, tag }: ViewProps & { kind: Kind; ta
           metrica: view === 'ataques' ? metric : '', ataque: view === 'ataque' ? ownTH : view === 'ataques' ? matrixAttacker : '',
           defensa: view === 'ataque' ? defenderTH : view === 'ataques' ? matrixDefender : '', resultado: resultFilter,
           ronda: view === 'cwl' ? roundFilter : '', th_defensa: view === 'defensa' ? defenseTH : '',
-          jugadores: '', jugadores_th: isRoster ? rosterTH : '' }} /></div>
+          jugadores: '', jugadores_th: isRoster ? rosterTH : '', referencia: filters.get('referencia') ?? '',
+          referencia_th: filters.get('referencia_th') ?? '', referencia_defensa: filters.get('referencia_defensa') ?? '',
+          eficacia: filters.get('eficacia') ?? '' }} /></div>
     </section>
     {!summary && <Empty lang={lang} message={kind === 'clan' ? t('No published wars yet', 'Aún no hay guerras publicadas') : undefined} />}
     {summary && <section className={`space-y-5 identity-${kind}`}>
@@ -297,16 +314,16 @@ function ProfileView({ snapshot, lang, kind, tag }: ViewProps & { kind: Kind; ta
                 onSelect={selection => selectMonthResult(selection, format.format)} />)}
             </div>
             <Plot lang={lang} title={t('Win rate by season', 'Tasa de victorias por temporada')} rows={trends}
-              x="month" y="rate" split="war_type" percentage
+              x="month" y="rate" split="war_type" percentage detail={knownWars}
               selected={month || mode ? { category: month || undefined, seriesKey: mode || undefined } : undefined} onSelect={selectMonthFormat} />
             <details className="panel"><summary>{t('Season samples', 'Muestra por temporada')}</summary>
               <DataTable lang={lang} heading={false} title={t('Season samples', 'Muestra por temporada')} rows={selectRows(trends, month, mode)}
-                columns={[c('war_type', 'War format', 'Modalidad'), ...resultColumns(lang)]} compact />
+                columns={[c('war_type', 'War format', 'Modalidad'), ...resultColumns(lang)]} compact info={outcomesInfo(lang)} />
             </details>
             <details className="panel"><summary>{t('War-format comparison', 'Comparación por modalidad')}</summary>
               <DataTable lang={lang} heading={false} title={t('War-format comparison', 'Comparación por modalidad')} rows={comparison}
                 columns={resultColumns(lang, false)} compact fixed info={t('If a format has fewer than five known results, its rate is descriptive only. The comparison does not rank the formats.',
-                  'Si una modalidad tiene menos de cinco resultados conocidos, su tasa es solo descriptiva. La comparación no clasifica las modalidades.')} />
+                  'Si una modalidad tiene menos de cinco resultados conocidos, su tasa es solo descriptiva. La comparación no clasifica las modalidades.') + ` ${outcomesInfo(lang)}`} />
             </details>
             {resultFilter && <History lang={lang} kind={kind} rows={rows} resultFilter={resultFilter} format={mode} />}
           </>
@@ -322,14 +339,15 @@ function ProfileView({ snapshot, lang, kind, tag }: ViewProps & { kind: Kind; ta
               {([['average', 'Stars by season', 'Estrellas por temporada'], ['rate', 'Triples by season', 'Triples por temporada'],
                 ['usage', 'Attack usage by season', 'Uso de ataques por temporada']] as const).map(([field, en, es]) =>
                 <Plot key={field} lang={lang} title={t(en, es)} rows={trend} x="month" y={field} split="war_type" percentage={field !== 'average'}
+                  detail={field === 'usage' ? availableAttacks : row => sampleLabel(t('Attacks analyzed', 'Ataques analizados'), row.scored)}
                   selected={{ category: month || undefined, seriesKey: mode || undefined }} onSelect={selectMonthFormat} />)}
               {extra.identity && <Distribution rows={selected} lang={lang} />}
             </div>
             <DataTable lang={lang} title={t('Volume by season', 'Muestra por temporada')} rows={trend}
               info={t('Attack usage uses records with both used and available attacks. Stars and triples use attacks with recorded stars.',
                 'El uso requiere ataques usados y disponibles. Estrellas y triples usan ataques con estrellas registradas.')}
-              columns={[c('month', 'Season', 'Temporada'), c('war_type', 'War format', 'Modalidad'), attackUseColumn(lang), c('average', 'Stars per attack', 'Estrellas por ataque'),
-                c('rate', 'Triples (%)', 'Triples (%)'), c('scored', 'Scored attacks', 'Ataques puntuados')]} />
+              columns={[c('month', 'Season', 'Temporada'), c('war_type', 'War format', 'Modalidad'), attackUseColumn(lang), c('average', 'Stars/atk.', 'Est./ataque'),
+                rateColumn(lang, 'rate', 'Triples %', '% triples', 'scored'), { ...c('scored', 'Scored attacks', 'Ataques puntuados'), hidden: true }]} />
           </>
         })()}
         <div className="flex flex-wrap justify-center gap-2">
@@ -343,9 +361,10 @@ function ProfileView({ snapshot, lang, kind, tag }: ViewProps & { kind: Kind; ta
       </>}
       {view === 'cwl' && <>
         {!!matches.length && <section className="panel"><h2>{t('Observed groups', 'Grupos observados')}</h2>
-          <LimitedList key={month} inline items={matches.map(row => <Link className="result" key={`${row.month}/${row.group_key}`}
-            to={groupUrl(row)}>
-            {row.month.slice(0, 7)} · {row.division_name ? divisionLabel(lang, row.division_name) : '—'} · {(row.names ?? []).slice(0, 2).join(' / ')} · {row.wars}</Link>)}
+          <LimitedList key={month} inline items={matches.map(row => <div className="group-entry" key={`${row.month}/${row.group_key}`}>
+            <Link to={groupUrl(row)}>{row.month.slice(0, 7)} · {row.division_name ? divisionLabel(lang, row.division_name) : '—'} · {row.wars}
+              {!row.links && ` · ${(row.names ?? []).slice(0, 2).join(' / ')}`}</Link>
+            {row.links?.map(([name, tag]) => <EntityName key={tag} kind="clan" tag={tag}>{name}</EntityName>)}</div>)}
             more={n => t(`Expand (${n})`, `Extender (${n})`)} less={t('Collapse', 'Contraer')} />
         </section>}
         {records.value && (() => {
@@ -366,28 +385,28 @@ function ProfileView({ snapshot, lang, kind, tag }: ViewProps & { kind: Kind; ta
               <ResultBalance lang={lang} title={t('CWL results by season', 'Balance de CWL por temporada')} rows={timeline}
                 selected={resultSelection} onSelect={selectMonthResult} />
               <Plot lang={lang} title={t('CWL win rate by season', 'Tasa de victorias de CWL por temporada')}
-                rows={timeline} x="month" y="rate" percentage selected={month ? { category: month } : undefined} onSelect={selectMonthFormat} />
+                rows={timeline} x="month" y="rate" percentage detail={knownWars} selected={month ? { category: month } : undefined} onSelect={selectMonthFormat} />
             </div>
             <details className="panel"><summary>{t('Season samples', 'Muestra por temporada')}</summary>
               <DataTable lang={lang} heading={false} title={t('Season samples', 'Muestra por temporada')} rows={selectRows(timeline, month, '')}
                 columns={resultColumns(lang, true, true)} compact
                 info={t('Rates use known results. Hover or focus a rate to see that season’s sample. The CSV includes all sample counts.',
-                  'Las tasas usan resultados conocidos. Pasa el puntero o enfoca una tasa para consultar su muestra. El CSV conserva los recuentos.')} />
+                  'Las tasas usan resultados conocidos. Pasa el puntero o enfoca una tasa para consultar su muestra. El CSV conserva los recuentos.') + ` ${outcomesInfo(lang)}`} />
             </details>
             <div className="grid gap-4 lg:grid-cols-3">
               {([['rate', 'Win rate by round', 'Tasa de victorias por ronda', true],
                 ['average', 'Stars by round', 'Estrellas por ronda', false],
                 ['usage', 'Attack use by round', 'Uso de ataques por ronda', true]] as const).map(([field, en, es, percentage]) =>
                 <Plot key={field} lang={lang} title={t(en, es)} rows={rounds} x="round_number" y={field} percentage={percentage}
+                  detail={field === 'rate' ? knownWars : field === 'usage' ? availableAttacks : row => sampleLabel(t('Wars with stars', 'Guerras con estrellas'), row.scored)}
                   selected={roundSelection} onSelect={selection => toggleParam('ronda', selection.category)} />)}
             </div>
             <DataTable lang={lang} title={t('CWL round performance', 'Rendimiento por ronda CWL')} rows={rounds.filter(inRound)}
               fixed compact info={t('Wars are recorded clan-war sides. Win rate uses known outcomes; stars per war uses wars with recorded stars. Attack use uses matched used and available counts.',
-                'Las guerras son observaciones del lado del clan. La tasa de victorias usa resultados conocidos; la media de estrellas usa guerras con estrellas registradas. El uso de ataques requiere ambos recuentos.')} columns={[
-              c('round_number', 'Round', 'Ronda'), c('wars', 'Wars', 'Guerras'), c('sample', 'Known results', 'Resultados conocidos'),
-              c('wins', 'Wins', 'Victorias'), c('ties', 'Draws', 'Empates'), c('losses', 'Losses', 'Derrotas'),
-              rateColumn(lang, 'rate', 'Win rate (%)', 'Tasa de victorias (%)'),
-              c('average', 'Stars per war', 'Estrellas por guerra'), c('scored', 'Wars with stars', 'Guerras con estrellas'),
+                'Las guerras son observaciones del lado del clan. La tasa de victorias usa resultados conocidos; la media de estrellas usa guerras con estrellas registradas. El uso de ataques requiere ambos recuentos.') + ` ${outcomesInfo(lang)}`} columns={[
+              c('round_number', 'Round', 'Ronda'), warCountColumn(lang), { ...c('sample', 'Known results', 'Resultados conocidos'), hidden: true },
+              ...outcomeColumns(lang), rateColumn(lang, 'rate', 'Win %', '% victorias'),
+              c('average', 'Stars/war', 'Est./guerra'), { ...c('scored', 'Wars with stars', 'Guerras con estrellas'), hidden: true },
               attackUseColumn(lang),
             ]} />
           </>
@@ -395,10 +414,13 @@ function ProfileView({ snapshot, lang, kind, tag }: ViewProps & { kind: Kind; ta
         <DataTable lang={lang} title={t('CWL division history', 'Temporadas y división registrada')}
           info={t('Same season and division: at least five own results, three other clans and 30 peer results. The reference rate weights each known war result equally.',
             'Misma temporada y división: al menos cinco resultados propios, tres clanes pares y 30 resultados de referencia. La media pondera por igual cada guerra con resultado conocido.')}
-          rows={(extra.value ?? []).filter(row => !month || row.season === month)} columns={[
+          rows={(extra.value ?? []).filter(row => !month || row.season === month).map(row => ({
+            ...row, difference: number(row.win_rate) !== null && number(row.peer_win_rate) !== null ? Number(row.win_rate) - Number(row.peer_win_rate) : null,
+          }))} columns={[
             c('season', 'Season', 'Temporada'), c('division_name', 'Division', 'División'),
             rateColumn(lang, 'win_rate', 'Own win rate', 'Tasa de victorias', 'with_result'),
             rateColumn(lang, 'peer_win_rate', 'Reference mean', 'Media de referencia', 'peer_wars'),
+            differenceColumn(lang),
             c('peer_clans', 'Comparable clans', 'Clanes comparables'),
             { ...c('with_result', 'Own results', 'Resultados propios'), hidden: true },
             { ...c('peer_wars', 'Peer results', 'Resultados de referencia'), hidden: true },
@@ -412,21 +434,22 @@ function ProfileView({ snapshot, lang, kind, tag }: ViewProps & { kind: Kind; ta
         <History lang={lang} kind={kind} rows={rows} resultFilter={resultFilter} format="normal" />
       </>}
       {view === 'jugadores' && <>
+        <RosterScatter lang={lang} rows={players} metric={allowed(filters.get('eficacia'), ['triple_rate', 'avg_stars', 'destruction'])}
+          onMetric={value => filters.update({ eficacia: value })} />
         <DataTable lang={lang} title={t('Clan player performance', 'Rendimiento de los jugadores')}
           searchText={t('Search player', 'Buscar jugador')}
-          rows={roster(rosterRows)} info={t(
+          rows={players} info={t(
             'TH is the recorded level. Participations count player-war records. Stars per attack and triple rate use scored attacks; destruction uses measured attacks. Attack use compares used with available attacks. These are descriptive statistics.',
             'El TH es el nivel registrado. Las participaciones cuentan registros jugador–guerra. Estrellas por ataque y triples usan ataques puntuados; destrucción usa los medidos. El uso compara ataques usados y disponibles. Son cifras descriptivas.')}
           quickSort={[[ 'observed_th', t('Town Hall', 'Ayuntamiento')], ['avg_stars', t('Stars per attack', 'Estrellas por ataque')],
             ['triple_rate', t('Triple rate', 'Tasa de triples')], ['destruction', t('Destruction', 'Destrucción')],
             ['usage', t('Attack use', 'Uso de ataques')], ['participations', t('Participation', 'Participación')]]} columns={[
-            linkedColumn('player', t('Player', 'Jugador'), 'player', 'tag'), c('tag', 'Tag', 'Tag'),
-            c('observed_th', 'Observed TH', 'TH observado'),
-            c('participations', 'Participations', 'Participaciones'),
-            attackUseColumn(lang), rateColumn(lang, 'usage', 'Attack use', 'Uso de ataques'),
-            c('stars', 'Stars', 'Estrellas'), c('sample', 'Scored', 'Puntuados'),
-            c('avg_stars', 'Stars per attack', 'Estrellas por ataque'), c('triple_rate', 'Triples (%)', 'Triples (%)'),
-            c('destruction', 'Average destruction (%)', 'Destrucción media (%)'),
+            linkedColumn('player', t('Player', 'Jugador'), 'player', 'tag'), { ...c('tag', 'Tag', 'Tag'), hidden: true },
+            c('observed_th', 'TH', 'TH'), c('participations', 'Part.', 'Part.'),
+            { ...attackUseColumn(lang), hidden: true }, rateColumn(lang, 'usage', 'Use %', '% uso'),
+            { ...c('stars', 'Stars', 'Estrellas'), hidden: true }, c('sample', 'Attacks', 'Ataques'),
+            c('avg_stars', 'Stars/atk.', 'Est./ataque'), rateColumn(lang, 'triple_rate', 'Triples %', '% triples'),
+            rateColumn(lang, 'destruction', 'Destr. %', '% destr.', 'measured'),
           ]} />
       </>}
       {view === 'ataques' && (() => {
@@ -500,17 +523,22 @@ function ProfileView({ snapshot, lang, kind, tag }: ViewProps & { kind: Kind; ta
             [t('Triple rate received', 'Tasa de triples recibidos'), rate(lang, summary.rate)],
             [t('Average stars received', 'Estrellas recibidas de media'), fmt(lang, summary.average)],
             [t('Scored attacks', 'Ataques puntuados'), fmt(lang, summary.sample)]]} />
-          <div className="grid gap-4 md:grid-cols-2">
+          {!!equivalent.value?.length && <References lang={lang} rows={equivalent.value} months={months} month={month} mode={mode}
+            defense metricInput={filters.get('referencia_defensa')} th={defenseTH}
+            onMetric={value => filters.update({ referencia_defensa: value })} onMonth={category => selectMonthFormat({ category })} />}
+          {equivalent.error && <Status lang={lang} error retry={equivalent.retry} />}
+          {!equivalent.value?.length && <div className="grid gap-4 md:grid-cols-2">
             <Plot lang={lang} title={t('Stars received per attack by season', 'Estrellas recibidas por ataque y temporada')} rows={trend}
               x="month" y="average" detail={sampleText} selected={month ? { category: month } : undefined} onSelect={selectMonthFormat} />
             {trend.some(row => number(row.rate) !== null) && <Plot lang={lang} title={t('Triple rate received by season', 'Tasa de triples recibidos por temporada')}
               rows={trend} x="month" y="rate" percentage detail={sampleText} selected={month ? { category: month } : undefined} onSelect={selectMonthFormat} />}
-          </div>
+          </div>}
           <div className="grid gap-4 md:grid-cols-2">
             <Plot lang={lang} title={t('Stars received by attacker TH', 'Estrellas recibidas por TH atacante')} rows={cells} x="attacker_th" y="average" kind="bar"
               detail={sampleText} selected={defenseTH ? { category: defenseTH } : undefined} onSelect={selection => toggleParam('th_defensa', selection.category)} />
             <Plot lang={lang} title={t('Destruction conceded', 'Destrucción recibida')} rows={cells} x="attacker_th" y="destruction" kind="bar"
-              percentage selected={defenseTH ? { category: defenseTH } : undefined} onSelect={selection => toggleParam('th_defensa', selection.category)} />
+              percentage detail={row => sampleLabel(t('Measured defenses', 'Defensas medidas'), row.measured)}
+              selected={defenseTH ? { category: defenseTH } : undefined} onSelect={selection => toggleParam('th_defensa', selection.category)} />
           </div>
           <DataTable lang={lang} title={t('Defense by attacker TH', 'Defensa por TH atacante')} searchText={t('Search Town Hall', 'Buscar ayuntamiento')} rows={defenseTH ? cells.filter(row => String(row.attacker_th) === defenseTH) : cells}
             info={t('Only attacks with a recorded attacker TH are included. Stars and triples use scored incoming attacks; destruction uses measured ones.',
@@ -520,25 +548,23 @@ function ProfileView({ snapshot, lang, kind, tag }: ViewProps & { kind: Kind; ta
           <DataTable lang={lang} title={t('Defense history', 'Defensa histórica')} rows={selectRows(monthly, month, '')}
             info={t('Each row pools captured incoming attacks with a recorded attacker TH, following the war format and TH filters.',
               'Cada fila agrupa ataques recibidos capturados con TH atacante conocido según los filtros de modalidad y TH.')}
-            columns={[c('month', 'Season', 'Temporada'), c('attacks', 'Attacks received', 'Ataques recibidos'),
-              c('sample', 'Scored', 'Puntuados'), c('average', 'Stars / attack', 'Estrellas / ataque'),
+            columns={[c('month', 'Season', 'Temporada'), { ...c('attacks', 'Attacks received', 'Ataques recibidos'), hidden: true },
+              c('sample', 'Scored', 'Puntuados'), c('average', 'Stars/atk.', 'Est./ataque'),
               rateColumn(lang, 'rate', 'Triple %', '% triples', 'sample')]} />
         </>
       })()}
       {view === 'comparativas' && <>
+        {!equivalent.identity || equivalent.error ? <Status lang={lang} error={equivalent.error} retry={equivalent.retry} />
+          : <References lang={lang} rows={equivalent.value ?? []} months={months} month={month} mode={mode}
+            metricInput={filters.get('referencia')} th={filters.get('referencia_th') ?? ''}
+            onMetric={value => filters.update({ referencia: value })} onTh={value => filters.update({ referencia_th: value })}
+            onMonth={category => selectMonthFormat({ category })} />}
         <DataTable lang={lang} fixed title={t('War-format comparison', 'Comparación por modalidad')}
           info={t('Attack usage uses records with paired used/available counts. Triple rates use scored attacks; small samples are descriptive.',
             'El uso requiere recuentos de ataques usados y disponibles. Los triples usan ataques puntuados; las muestras pequeñas son descriptivas.')}
           rows={group(rows, ['war_type'], playerSummary)} columns={[c('war_type', 'War format', 'Modalidad'),
             c('wars', 'Wars', 'Guerras'), c('scored', 'Scored', 'Puntuados'), rateColumn(lang, 'rate', 'Triple %', '% triples'),
             rateColumn(lang, 'usage', 'Attack use %', '% uso de ataques')]} />
-        <DataTable lang={lang} fixed title={t('Weighted peer benchmark', 'Referencia ponderada de ataques equivalentes')}
-          info={t('Same month, format, TH matchup and division. Excludes this player; rates require 30 peer attacks, three peers and five own matches. The reference stays attack-weighted.',
-            'Mismo mes, modalidad, cruce de TH y división. Se excluye al jugador: 30 ataques de tres pares y cinco ataques propios comparables. La media se pondera por ataques.')}
-          rows={benchmark(selected)} columns={[c('war_type', 'War format', 'Modalidad'), c('total', 'Total', 'Total'),
-            c('matched', 'Matched', 'Comparables'), c('peers', 'Peer sample', 'Ataques de referencia'),
-            rateColumn(lang, 'player_rate', 'Player triple %', '% triples del jugador'),
-            rateColumn(lang, 'peer_rate', 'Reference mean', 'Media de referencia', 'peers')]} />
       </>}
       {view === 'historial' && <>
         <DataTable lang={lang} title={t('Historical clans', 'Clanes con los que participó')} searchText={t('Search clan', 'Buscar clan')}
@@ -552,7 +578,7 @@ function ProfileView({ snapshot, lang, kind, tag }: ViewProps & { kind: Kind; ta
             rows={selectRows(attackDetails.value, month, mode)} columns={[
               c('month', 'Season', 'Temporada'), c('war_type', 'War format', 'Modalidad'), linkedColumn('rival', t('Opponent', 'Rival'), 'player', 'rival_tag'),
               c('attacker_th', 'Attacker TH', 'TH atacante'), c('defender_th', 'Defender TH', 'TH defensor'),
-              c('stars', 'Stars', 'Estrellas'), c('destruction_pct', 'Destruction (%)', 'Destrucción (%)'),
+              c('stars', 'Stars', 'Estrellas'), c('destruction_pct', 'Destr. (%)', 'Destr. (%)'),
             ]} />}
       </>}
     </section>}

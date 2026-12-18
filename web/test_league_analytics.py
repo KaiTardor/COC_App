@@ -32,6 +32,6 @@ class LeagueAnalyticsTest(unittest.TestCase):
                 ("2026-03", "5", "Gold League I", 16, None, 1, 0, 1, 0, None),
             ])
             self.assertEqual(con.execute(LEAGUE_LINEUPS).fetchall(), [
-                ("2026-03", "5", "Gold League I", 16, 3, 1, 4),
-                ("2026-03", "5", "Gold League I", None, 1, None, None),
+                ("2026-03", "5", "Gold League I", 16, 3, 1, 4, 2),
+                ("2026-03", "5", "Gold League I", None, 1, None, None, 0),
             ])

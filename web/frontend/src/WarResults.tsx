@@ -69,13 +69,40 @@ export function rateColumn(lang: Lang, key: string, en: string, es: string, samp
     exportValue: row => number(row[key]) === null ? null : Number(Number(row[key]).toFixed(2)) }
 }
 
+export const outcomesInfo = (lang: Lang) => copy(lang,
+  'W / D / L: wins, draws and losses. A dash means unavailable.',
+  'V / E / D: victorias, empates y derrotas. Un guion indica que no hay datos.')
+
+export function outcomeColumns(lang: Lang): Column[] {
+  const c = (key: string, en: string, es: string) => column(key, en, es, lang)
+  return [
+    { key: 'wins', title: copy(lang, 'W / D / L', 'V / E / D'), export: false, render: row => <span className="outcome-counts">
+      <span className="outcome-win">{fmt(lang, number(row.wins))}</span> /{' '}
+      <span className="outcome-draw">{fmt(lang, number(row.ties))}</span> /{' '}
+      <span className="outcome-loss">{fmt(lang, number(row.losses))}</span>
+    </span> },
+    { ...c('wins', 'Wins', 'Victorias'), hidden: true },
+    { ...c('ties', 'Draws', 'Empates'), hidden: true },
+    { ...c('losses', 'Losses', 'Derrotas'), hidden: true },
+  ]
+}
+
+export function warCountColumn(lang: Lang): Column {
+  return { ...column('wars', 'Wars', 'Guerras', lang), render: row => {
+    const count = fmt(lang, number(row.wars))
+    if (number(row.sample) === null || row.sample === row.wars) return count
+    const detail = `${copy(lang, 'Known results', 'Resultados conocidos')}: ${fmt(lang, number(row.sample))}`
+    return <span tabIndex={0} className="sample-value" title={detail} aria-label={`${count} · ${detail}`}>{count}
+      <span className="sample-detail" aria-hidden="true">{detail}</span></span>
+  } }
+}
+
 export function resultColumns(lang: Lang, period = true, compact = false): Column[] {
   const c = (key: string, en: string, es: string) => column(key, en, es, lang)
   return [
     ...(period ? [c('month', 'Season', 'Temporada')] : [c('war_type', 'War format', 'Modalidad')]),
-    { ...c('wars', 'Observed wars', 'Guerras observadas'), hidden: compact },
-    { ...c('sample', 'Known results', 'Resultados conocidos'), hidden: compact },
-    c('wins', 'Wins', 'Victorias'), c('ties', 'Draws', 'Empates'), c('losses', 'Losses', 'Derrotas'),
+    warCountColumn(lang), { ...c('sample', 'Known results', 'Resultados conocidos'), hidden: true },
+    ...outcomeColumns(lang),
     rateColumn(lang, 'rate', 'Win %', '% victorias', compact ? 'sample' : undefined),
     rateColumn(lang, 'drawRate', 'Draw %', '% empates', compact ? 'sample' : undefined),
     rateColumn(lang, 'unbeaten', 'Unbeaten %', '% imbatibilidad', compact ? 'sample' : undefined),
@@ -105,23 +132,25 @@ export function NormalResults({ lang, stats, month, timeline, captures, resultSe
       <ResultBalance lang={lang} title={t('Normal war results by month', 'Balance mensual de guerras normales')}
         rows={timeline} selected={resultSelection} onSelect={onResult} />
       <Plot lang={lang} title={t('Win and unbeaten rates by month', 'Tasas de victorias e imbatibilidad por mes')}
-        rows={timeline.flatMap(row => rates.map(([measure, field]) => ({ month: row.month, measure, value: row[field] ?? null })))}
-        x="month" y="value" split="measure" percentage selected={selected} onSelect={onMonth} />
+        rows={timeline.flatMap(row => rates.map(([measure, field]) => ({ month: row.month, measure, value: row[field] ?? null, sample: row.sample })))}
+        x="month" y="value" split="measure" percentage selected={selected} onSelect={onMonth}
+        detail={row => `${t('Wars with known results', 'Guerras con resultado conocido')}: ${fmt(lang, number(row.sample))}`} />
       <Plot lang={lang} title={t('Observed normal wars by month', 'Guerras normales observadas por mes')} rows={timeline}
         x="month" y="wars" kind="bar" selected={selected} onSelect={onMonth} />
       <Plot lang={lang} title={t('Coverage within observed wars', 'Cobertura en las guerras observadas')}
         rows={timeline.flatMap(row => {
           const capture = captureByMonth.get(row.month)
           return [{ month: row.month, measure: t('Known result', 'Resultado conocido'),
-            value: ratio(number(row.sample), number(row.wars), 100) },
+            value: ratio(number(row.sample), number(row.wars), 100), sample: row.wars },
           ...coverage.map(({ field, title }) => ({ month: row.month, measure: title,
-            value: capture ? ratio(number(capture[field]), number(capture.wars), 100) : null }))]
-        })} x="month" y="value" split="measure" percentage selected={selected} onSelect={onMonth} />
+            value: capture ? ratio(number(capture[field]), number(capture.wars), 100) : null, sample: capture?.wars ?? null }))]
+        })} x="month" y="value" split="measure" percentage selected={selected} onSelect={onMonth}
+        detail={row => `${t('Observed wars', 'Guerras observadas')}: ${fmt(lang, number(row.sample))}`} />
     </div>
     <details className="panel"><summary>{sample}</summary>
       <DataTable lang={lang} heading={false} title={sample} rows={samples} compact info={t(
         'Coverage is measured within observed wars only. Attack and participant records can be partial. A dash means unavailable; zero is measured. The CSV includes all sample counts.',
-        'La cobertura se mide solo en guerras observadas. Ataques y participantes pueden ser parciales. Un guion indica que no hay datos; cero es un valor observado. El CSV conserva los recuentos.')} columns={[
+        'La cobertura se mide solo en guerras observadas. Ataques y participantes pueden ser parciales. Un guion indica que no hay datos; cero es un valor observado. El CSV conserva los recuentos.') + ` ${outcomesInfo(lang)}`} columns={[
         ...resultColumns(lang, true, true), ...coverage.map(({ field, title }) => ({ key: field, title })),
       ]} />
     </details>
