@@ -98,6 +98,53 @@ function Examples({ snapshot, lang, kind }: ViewProps & { kind: Kind }) {
   </>
 }
 
+type RecoveryRow = { status: string; months_from: string | null; months_to: string | null; last_recovered_month: string | null; updated_at: string | null }
+type RecoveryNote = { lookback_months: number | null; note: string | null }
+
+function recoveryLabel(lang: Lang, status: string) {
+  const labels: Record<string, [string, string]> = {
+    pending: ['Queued for recovery', 'En cola de recuperación'],
+    in_progress: ['Recovery in progress', 'Recuperación en curso'],
+    recovered: ['Recent recovery processed', 'Recuperación reciente procesada'],
+    partial: ['Partial recovery', 'Recuperación parcial'],
+    inaccessible: ['War log not public', 'Registro de guerras no público'],
+    temporary_failure: ['Recovery pending retry', 'Recuperación pendiente de reintento'],
+  }
+  const [en, es] = labels[status] ?? ['Recovery status unavailable', 'Estado de recuperación no disponible']
+  return copy(lang, en, es)
+}
+
+function ClanRecoveryStatus({ snapshot, lang, tag, hasSummary }: ViewProps & { tag: string; hasSummary: boolean }) {
+  const t = (en: string, es: string) => copy(lang, en, es)
+  const row = useResource(signal => snapshot.view<RecoveryRow>('clan-recovery', tag, signal), [snapshot, tag])
+  const note = useResource(signal => snapshot.view<RecoveryNote>('clan-recovery-note', null, signal), [snapshot])
+  const requestUrl = `mailto:clanreport@proton.me?subject=${encodeURIComponent(`ClanReport clan request ${tag}`)}&body=${encodeURIComponent(
+    `Clan tag: ${tag}\nRequest: activate / reactivate / review tracking\n\n(Please do not include passwords or private tokens.)`
+  )}`
+
+  const status = row.value?.status
+  const showDataPending = status === 'recovered' && !hasSummary
+
+  return <section className="panel space-y-2" aria-label={t('Tracking and recovery', 'Seguimiento y recuperación')}>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2>{t('Tracking and recovery', 'Seguimiento y recuperación')}</h2>
+      <a className="subtle" href={requestUrl}>{t('Request activation / review', 'Solicitar activación / revisión')}</a>
+    </div>
+    {status ? <p><strong>{recoveryLabel(lang, status)}</strong>
+      {row.value?.months_from && row.value?.months_to && <span className="muted"> · {row.value.months_from} → {row.value.months_to}</span>}
+      {row.value?.last_recovered_month && <span className="muted"> · {t('last recovered month', 'último mes recuperado')}: {row.value.last_recovered_month}</span>}
+    </p> : <p className="muted">{t('No public recovery request is recorded for this clan. You can request activation or review.',
+      'No hay una solicitud pública de recuperación registrada para este clan. Puedes solicitar activación o revisión.')}</p>}
+    {showDataPending && <p className="muted">{t('Recovery was processed, but the normal-war data will appear only after the published snapshot includes it.',
+      'La recuperación se procesó, pero los datos de guerras normales aparecerán cuando la instantánea publicada los incluya.')}</p>}
+    {status === 'inaccessible' && <p className="muted">{t('The clan war log was not public when checked. Make it public and request a review.',
+      'El registro de guerras no era público al comprobarlo. Hazlo público y solicita una revisión.')}</p>}
+    {note.value?.note && <p className="muted text-sm">{note.value.note}</p>}
+    <p className="muted text-sm">{t('Requests are handled by the owner. No account or token is required on this page.',
+      'Las solicitudes las gestiona el propietario. Esta página no pide cuenta ni token.')}</p>
+  </section>
+}
+
 function ProfileView({ snapshot, lang, kind, tag }: ViewProps & { kind: Kind; tag: string }) {
   const filters = useSelection(`clanreport.view.${kind}.${tag}`)
   const location = useLocation()
@@ -253,7 +300,12 @@ function ProfileView({ snapshot, lang, kind, tag }: ViewProps & { kind: Kind; ta
           referencia_th: filters.get('referencia_th') ?? '', referencia_defensa: filters.get('referencia_defensa') ?? '',
           eficacia: filters.get('eficacia') ?? '' }} /></div>
     </section>
-    {!summary && <Empty lang={lang} message={kind === 'clan' ? t('No published wars yet', 'Aún no hay guerras publicadas') : undefined} />}
+    {!summary && kind === 'clan' && <ClanRecoveryStatus snapshot={snapshot} lang={lang} tag={tag} hasSummary={false} />}
+    {!summary && <Empty lang={lang} message={kind === 'clan'
+      ? t('No published normal wars yet. The clan may still have CWL history or be in the recovery queue.',
+          'Aún no hay guerras normales publicadas. El clan puede tener historial de CWL o estar en la cola de recuperación.')
+      : undefined} />}
+    {summary && kind === 'clan' && <ClanRecoveryStatus snapshot={snapshot} lang={lang} tag={tag} hasSummary={true} />}
     {summary && <section className={`space-y-5 identity-${kind}`}>
       <nav className="section-tabs" aria-label={t('Profile sections', 'Secciones del perfil')}>
         {tabs[kind].map(([key, en, es]) => <button key={key} aria-pressed={key === view} onClick={() => filters.update({ pestana: key })}>

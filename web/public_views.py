@@ -203,7 +203,7 @@ def search_highlights(snapshot, blobs):
     return result
 
 
-def build_views(snapshot, blobs, legacy=False):
+def build_views(snapshot, blobs, legacy=False, recovery=None):
     public = {}
 
     def single(name, value):
@@ -230,6 +230,23 @@ def build_views(snapshot, blobs, legacy=False):
     index("leagues", seasons.items(), 16)
     single("league-months", months)
     single("examples", {kind: profiles.explorer_examples(snapshot, kind) for kind in ("clan", "player")})
+
+    if recovery:
+        index("clan-recovery", (
+            (row["clan_tag"], {
+                "status": row["recovery_status"],
+                "months_from": row["months_from"],
+                "months_to": row["months_to"],
+                "last_recovered_month": row["last_recovered_month"],
+                "updated_at": row["updated_at"],
+            })
+            for row in recovery.get("rows", [])
+            if row.get("clan_tag")
+        ), 16)
+        single("clan-recovery-note", {
+            "lookback_months": recovery.get("lookback_months"),
+            "note": recovery.get("note"),
+        })
     preview = None
     available = analysis.attack_seasons(snapshot, "cwl")
     if not legacy:
@@ -289,7 +306,7 @@ def build_views(snapshot, blobs, legacy=False):
     return public
 
 
-def extend(root, snapshot_id, source, target, retain_layout=None, legacy=False):
+def extend(root, snapshot_id, source, target, retain_layout=None, legacy=False, recovery=None):
     start = perf_counter()
     snapshot, gold = pinned_snapshot(root, snapshot_id)
     report, manifest = load(source / "report.json"), load(source / "version.json")
@@ -301,7 +318,7 @@ def extend(root, snapshot_id, source, target, retain_layout=None, legacy=False):
     with tempfile.TemporaryDirectory(dir=target.parent, prefix=".public-views-") as work:
         out = Path(work) / "output"
         blobs = Blobs(out)
-        manifest["public_views"] = build_views(snapshot, blobs, legacy)
+        manifest["public_views"] = build_views(snapshot, blobs, legacy, recovery)
         if not legacy:
             manifest["search_highlights"] = search_highlights(snapshot, blobs)
         public_audit(out)
@@ -347,5 +364,7 @@ if __name__ == "__main__":
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--retain-layout", type=Path)
     parser.add_argument("--phase5-layout", action="store_true", help="Reproduce the previous public-view layout")
+    parser.add_argument("--recovery", type=Path)
     args = parser.parse_args()
-    print(extend(args.root, args.snapshot_id, args.base, args.out, args.retain_layout, args.phase5_layout))
+    recovery = load(args.recovery) if args.recovery else None
+    print(extend(args.root, args.snapshot_id, args.base, args.out, args.retain_layout, args.phase5_layout, recovery))
