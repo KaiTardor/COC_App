@@ -27,3 +27,18 @@ jobs:
           cache-dependency-path: web/frontend/package-lock.json
       - run: npm ci
       - run: npm run build
+      - run: npx --no-install playwright install --with-deps chromium
+      - name: Test sidebar navigation and footer request
+        env:
+          VITE_CLANREQUEST_URL: /fixture-clan-request
+          VITE_TURNSTILE_SITE_KEY: fixture-site-key
+        run: |
+          npm run build
+          npx --no-install vite preview --host 127.0.0.1 --port 4173 --strictPort &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for attempt in {1..30}; do
+            if curl -fsS http://127.0.0.1:4173/ > /dev/null; then break; fi
+            sleep 1
+          done
+          npm test -- recovery.spec.ts

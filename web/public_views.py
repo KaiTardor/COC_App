@@ -203,7 +203,30 @@ def search_highlights(snapshot, blobs):
     return result
 
 
-def build_views(snapshot, blobs, legacy=False, recovery=None):
+def clan_status_rows(con):
+    tables = {row[0] for row in con.execute("show tables").fetchall()}
+    if "clan_tracking_status" in tables:
+        rows = con.execute("select clan_tag, tracking_status from clan_tracking_status order by clan_tag").fetchall()
+        yield "clan-tracking", [(tag, {"status": status}) for tag, status in rows]
+    if "clan_recovery_status" in tables:
+        rows = con.execute("""
+            select r.clan_tag,
+                case when r.recovery_status = 'recovered' and not exists (
+                    select 1 from fct_war_results w join dim_clan c using (id_clan)
+                    where c.clan_tag = r.clan_tag and w.war_type = 'normal'
+                      and strftime(w.month_start_date, '%Y-%m') between r.months_from
+                          and coalesce(r.months_to, r.months_from)
+                ) then 'no_published_wars' else r.recovery_status end,
+                r.months_from, r.months_to
+            from clan_recovery_status r order by r.clan_tag
+        """).fetchall()
+        yield "clan-recovery", [
+            (tag, {"status": status, "months_from": first, "months_to": last})
+            for tag, status, first, last in rows
+        ]
+
+
+def build_views(snapshot, blobs, legacy=False):
     public = {}
 
     def single(name, value):
@@ -231,53 +254,9 @@ def build_views(snapshot, blobs, legacy=False, recovery=None):
     single("league-months", months)
     single("examples", {kind: profiles.explorer_examples(snapshot, kind) for kind in ("clan", "player")})
 
-    recovery_rows = list(recovery.get("rows", [])) if recovery else []
-    tracking_rows = []
-    try:
-        with connection(snapshot) as con:
-            tables = {row[0] for row in con.execute(
-                "select table_name from information_schema.tables where table_schema = 'main'"
-            ).fetchall()}
-            if not recovery_rows and "clan_recovery_status" in tables:
-                recovery_rows = con.execute("""
-                    select clan_tag, recovery_status, months_from, months_to,
-                           last_recovered_month, cast(updated_at as varchar)
-                    from clan_recovery_status
-                    order by clan_tag
-                """).fetchall()
-                recovery_rows = [
-                    {"clan_tag": r[0], "recovery_status": r[1], "months_from": r[2],
-                     "months_to": r[3], "last_recovered_month": r[4], "updated_at": r[5]}
-                    for r in recovery_rows
-                ]
-            if "clan_tracking_status" in tables:
-                tracking_rows = con.execute("""
-                    select clan_tag, tracking_status
-                    from clan_tracking_status
-                    order by clan_tag
-                """).fetchall()
-    except Exception:
-        pass
-
-    if recovery_rows:
-        index("clan-recovery", (
-            (row["clan_tag"], {
-                "status": row["recovery_status"],
-                "months_from": row.get("months_from"),
-                "months_to": row.get("months_to"),
-                "last_recovered_month": row.get("last_recovered_month"),
-                "updated_at": row.get("updated_at"),
-            })
-            for row in recovery_rows
-            if row.get("clan_tag")
-        ), 16)
-        single("clan-recovery-note", {
-            "lookback_months": (recovery or {}).get("lookback_months"),
-            "note": (recovery or {}).get("note") or
-                "Ventana reciente de recuperación automática. ClanReport muestra el histórico completo disponible.",
-        })
-    if tracking_rows:
-        index("clan-tracking", ((r[0], {"status": r[1]}) for r in tracking_rows), 16)
+    with connection(snapshot) as con:
+        for name, rows in clan_status_rows(con):
+            index(name, rows, 16)
     preview = None
     available = analysis.attack_seasons(snapshot, "cwl")
     if not legacy:
@@ -337,7 +316,7 @@ def build_views(snapshot, blobs, legacy=False, recovery=None):
     return public
 
 
-def extend(root, snapshot_id, source, target, retain_layout=None, legacy=False, recovery=None):
+def extend(root, snapshot_id, source, target, retain_layout=None, legacy=False):
     start = perf_counter()
     snapshot, gold = pinned_snapshot(root, snapshot_id)
     report, manifest = load(source / "report.json"), load(source / "version.json")
@@ -349,7 +328,7 @@ def extend(root, snapshot_id, source, target, retain_layout=None, legacy=False, 
     with tempfile.TemporaryDirectory(dir=target.parent, prefix=".public-views-") as work:
         out = Path(work) / "output"
         blobs = Blobs(out)
-        manifest["public_views"] = build_views(snapshot, blobs, legacy, recovery)
+        manifest["public_views"] = build_views(snapshot, blobs, legacy)
         if not legacy:
             manifest["search_highlights"] = search_highlights(snapshot, blobs)
         public_audit(out)
@@ -395,7 +374,5 @@ if __name__ == "__main__":
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--retain-layout", type=Path)
     parser.add_argument("--phase5-layout", action="store_true", help="Reproduce the previous public-view layout")
-    parser.add_argument("--recovery", type=Path)
     args = parser.parse_args()
-    recovery = load(args.recovery) if args.recovery else None
-    print(extend(args.root, args.snapshot_id, args.base, args.out, args.retain_layout, args.phase5_layout, recovery))
+    print(extend(args.root, args.snapshot_id, args.base, args.out, args.retain_layout, args.phase5_layout))

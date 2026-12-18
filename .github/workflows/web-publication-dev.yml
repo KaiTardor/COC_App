@@ -90,7 +90,15 @@ jobs:
           fi
       - name: Build frontend
         if: inputs.operation != 'rollback-restore' && inputs.operation != 'fail-before'
-        run: npm run build --prefix web/frontend
+        env:
+          VITE_CLANREQUEST_URL: ${{ vars.VITE_CLANREQUEST_URL }}
+          VITE_TURNSTILE_SITE_KEY: ${{ vars.VITE_TURNSTILE_SITE_KEY }}
+        run: |
+          if [[ "$GITHUB_REF" == "refs/heads/feat/recovery-status-dev" ]]; then
+            test "$VITE_CLANREQUEST_URL" = "https://coc-activation-dev.clanreport.workers.dev/request"
+            test -n "$VITE_TURNSTILE_SITE_KEY"
+          fi
+          npm run build --prefix web/frontend
       - name: Install browser and run lightweight suites
         id: lightweight
         if: inputs.operation == 'validate' || (inputs.operation == 'publish' && inputs.watch_browser)
