@@ -64,13 +64,24 @@ test('mobile footer submits a pending request after Turnstile without credential
       button.onclick = () => options.callback('fixture-token'); node.append(button); return 'fixture';
     }, reset() {}, remove() {}}`,
   }))
-  await page.route('**/fixture-clan-request', async route => {
+  const devRequest = 'https://coc-activation-dev.clanreport.workers.dev/request'
+  await page.route(url => url.href === devRequest || url.pathname === '/fixture-clan-request', async route => {
+    const origin = route.request().headers().origin
+    const headers = origin ? {
+      'access-control-allow-origin': origin,
+      'access-control-allow-methods': 'POST',
+      'access-control-allow-headers': 'Content-Type',
+    } : undefined
+    if (route.request().method() === 'OPTIONS') {
+      await route.fulfill({ status: 204, headers })
+      return
+    }
     expect(route.request().headers().authorization).toBeUndefined()
     expect(route.request().postDataJSON()).toEqual({
       clan_tag: clan, request_type: 'reactivate', contact: 'private@example.test',
       comment: 'Please review', turnstile_token: 'fixture-token',
     })
-    await route.fulfill({ status: 202, json: { status: 'received' } })
+    await route.fulfill({ status: 202, headers, json: { status: 'received' } })
   })
   await page.goto(url('clan', clan))
   const footer = page.locator('footer')

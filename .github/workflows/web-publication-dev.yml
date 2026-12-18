@@ -279,6 +279,20 @@ jobs:
             ${{ env.BASE_ROOT }}/rollback-trial.json
             ${{ env.DEV_STAGE }}/current.json
             ${{ env.DEV_STAGE }}/versions/*.json
+      - name: Preserve failed browser diagnostics
+        if: always() && steps.integration.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dev-playwright-failures
+          retention-days: 7
+          if-no-files-found: ignore
+          path: |
+            ${{ env.BASE_ROOT }}/playwright-integration.json
+            ${{ env.BASE_ROOT }}/playwright-hosted.json
+            ${{ env.BASE_ROOT }}/playwright/**/trace.zip
+            ${{ env.BASE_ROOT }}/playwright/**/error-context.md
+            ${{ env.BASE_ROOT }}/playwright-hosted/**/trace.zip
+            ${{ env.BASE_ROOT }}/playwright-hosted/**/error-context.md
       - name: Remove Gold, staging packages and browser output
         if: always()
         run: |

@@ -27,11 +27,14 @@ PY
   # Mandatory release specs only. Optional probes (idle/visual/lab .mjs) and the
   # env-gated throttled benchmark in serving.spec.ts stay out of routine validation;
   # CLAN_BROWSER_REPORT is deliberately unset so the benchmark remains skipped.
-  npm test --prefix web/frontend -- serving.spec.ts phase5.spec.ts phase6a.spec.ts phase6b.spec.ts \
-    --output "$BASE_ROOT/playwright"
+  PLAYWRIGHT_JSON_OUTPUT_FILE="$BASE_ROOT/playwright-integration.json" \
+    npm test --prefix web/frontend -- serving.spec.ts phase5.spec.ts phase6a.spec.ts phase6b.spec.ts recovery.spec.ts \
+      --trace retain-on-failure --reporter=list,json --output "$BASE_ROOT/playwright"
 )
 CLAN_LAB_URL=https://clanreport-web-dev.clanreport.workers.dev \
-  npm test --prefix web/frontend -- hosted.spec.ts --output "$BASE_ROOT/playwright-hosted"
+  PLAYWRIGHT_JSON_OUTPUT_FILE="$BASE_ROOT/playwright-hosted.json" \
+    npm test --prefix web/frontend -- hosted.spec.ts \
+      --trace retain-on-failure --reporter=list,json --output "$BASE_ROOT/playwright-hosted"
 
 mv -- "$BASE_ROOT/stage-report.json" "$BASE_ROOT/first-stage-report.json"
 rm -r -- "$DEV_STAGE" "$BASE_ROOT/v6-$SNAPSHOT_ID" "$BASE_ROOT/v6-$PREVIOUS_ID"

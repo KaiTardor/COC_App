@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test } from './browser-test'
+import type { Page } from '@playwright/test'
 import { rankCandidates } from '../src/data'
 import type { RankFilter, Row } from '../src/data'
 
@@ -100,47 +101,74 @@ test('editing a pending search prevents stale results from replacing the next se
   await expect(page.getByTestId('search-results').locator('.result')).toHaveCount(0)
 })
 
-test('mobile layout, locale switch, direct profiles and chart alternatives', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto('/')
-  await expect(page.getByRole('heading', { name: 'Explore the war history' })).toBeVisible()
-  await expect(page.getByText('Recorded attacks', { exact: true })).toBeVisible()
-  if (output) await page.screenshot({ path: join(output, 'home-mobile.png'), fullPage: true })
-  await page.getByRole('button', { name: 'Menu' }).click()
-  await page.getByRole('button', { name: 'Español' }).click()
-  await expect(page.locator('html')).toHaveAttribute('lang', 'es')
-  await expect(page.getByRole('textbox', { name: 'Nombre o tag' })).toBeVisible()
-  for (const kind of ['clan', 'player'] as const) {
+async function checkMobileProfile(page: Page, kind: 'clan' | 'player') {
+  await test.step(`Open the Spanish ${kind} profile and check its responsive layout`, async () => {
+    await page.goto(`/${kind}/${encodeURIComponent(oracle.profiles[kind].tag)}?lang=es`)
+    await expect(page.getByTestId('profile-id')).toHaveText(oracle.profiles[kind].id)
+    await expect(page.locator('figure svg').first()).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  })
+  const chart = page.locator('figure').filter({ has: page.getByText('Datos del gráfico', { exact: true }) }).first()
+  const toggle = chart.getByText('Datos del gráfico', { exact: true })
+  const table = chart.locator('table')
+  await test.step('Tap chart data and check the accessible table', async () => {
+    await expect(table).toBeHidden()
+    await toggle.tap()
+    await expect(table.locator('tbody tr').first()).toBeVisible()
+  })
+  await test.step('Tap again to collapse the chart table', async () => {
+    await toggle.tap()
+    await expect(table).toBeHidden()
+  })
+  if (output) await page.screenshot({ path: join(output, `${kind}-mobile.png`), fullPage: true })
+}
+
+test.describe('mobile navigation and profiles', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+
+  test('home navigation and locale switch', async ({ page }) => {
+    await test.step('Load the English home page', async () => {
+      await page.goto('/')
+      await expect(page.getByRole('heading', { name: 'Explore the war history' })).toBeVisible()
+      await expect(page.getByText('Recorded attacks', { exact: true })).toBeVisible()
+      if (output) await page.screenshot({ path: join(output, 'home-mobile.png'), fullPage: true })
+    })
+    await test.step('Switch to Spanish via the mobile menu', async () => {
+      await page.getByRole('button', { name: 'Menu', exact: true }).tap()
+      await page.getByRole('button', { name: 'Español' }).tap()
+      await expect(page.locator('html')).toHaveAttribute('lang', 'es')
+      await expect(page.getByRole('textbox', { name: 'Nombre o tag' })).toBeVisible()
+      await page.reload()
+      await expect(page.getByRole('textbox', { name: 'Nombre o tag' })).toBeVisible()
+    })
+  })
+
+  test('clan profile and touch-accessible chart data', async ({ page }) => {
+    await checkMobileProfile(page, 'clan')
+  })
+
+  test('player profile, chart data and lazy attack history', async ({ page }) => {
     const site = process.env.CLAN_SITE!
     const manifest = JSON.parse(readFileSync(join(site, 'versions', `${oracle.id}.json`), 'utf8'))
     const historyUrl = `/blobs/${manifest.profiles['history/player_attacks']}.json`
     const loaded: string[] = []
-    const record = (request: { url: () => string }) => loaded.push(new URL(request.url()).pathname)
-    page.on('request', record)
-    await page.goto(`/${kind}/${encodeURIComponent(oracle.profiles[kind].tag)}`)
-    await expect(page.getByTestId('profile-id')).toHaveText(oracle.profiles[kind].id)
-    await expect(page.locator('figure svg').first()).toBeVisible()
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
-    const chart = page.locator('figure').filter({ has: page.getByText('Datos del gráfico', { exact: true }) }).first()
-    const toggle = chart.getByText('Datos del gráfico', { exact: true })
-    const table = chart.locator('table')
-    await expect(table).toBeHidden()
-    await toggle.click()
-    await expect(table.locator('tbody tr').first()).toBeVisible()
-    await toggle.click()
-    await expect(table).toBeHidden()
-    if (output) await page.screenshot({ path: join(output, `${kind}-mobile.png`), fullPage: true })
-    if (kind === 'player') {
+    page.on('request', request => loaded.push(new URL(request.url()).pathname))
+    await checkMobileProfile(page, 'player')
+    await test.step('Fetch attack history only after opening the history tab', async () => {
       expect(loaded).not.toContain(historyUrl)
-      await page.getByRole('button', { name: 'Ver historial' }).click()
+      await page.getByRole('button', { name: 'Ver historial', exact: true }).tap()
       await expect(page.getByRole('table', { name: 'Historial de ataques', exact: true })
         .locator('tbody tr').first()).toBeVisible()
       await expect.poll(() => loaded.includes(historyUrl)).toBe(true)
-    }
-    page.off('request', record)
-  }
-  await page.goto('/clan/%23NOTFOUND')
-  await expect(page.getByRole('heading', { name: 'Perfil no encontrado' })).toBeVisible()
+    })
+  })
+
+  test('missing clan profile', async ({ page }) => {
+    await test.step('Open an unknown clan and check the Spanish empty state', async () => {
+      await page.goto('/clan/%23NOTFOUND?lang=es')
+      await expect(page.getByRole('heading', { name: 'Perfil no encontrado' })).toBeVisible()
+    })
+  })
 })
 
 test('version pinning survives navigation and only changes on explicit refresh', async ({ page }) => {

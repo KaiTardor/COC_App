@@ -105,7 +105,7 @@ tbody tr:nth-child(even) { background: color-mix(in srgb, var(--surface) 55%, tr
 .compact-table th, .chart-data th, .chart-data td { white-space: nowrap; }
 .chart-data td { text-align: end; }
 .chart-value { padding: .2rem .32rem; min-height: 2rem; background: transparent; font-weight: normal; }
-.chart-keyboard:not([open]) > summary:not(:focus-visible) { @apply sr-only; }
+.chart-data-toggle { min-height: 2.75rem; align-content: center; }
 .panel-heading, .table-actions { display: flex; justify-content: space-between; align-items: flex-start; gap: .5rem; }
 .table-actions { flex-wrap: wrap; align-items: end; }
 .table-actions > div, .pagination { display: flex; align-items: end; flex-wrap: wrap; gap: .4rem; }
