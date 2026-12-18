@@ -12,21 +12,12 @@ SNAPSHOTS=("$SNAPSHOT_ID")
 if [ -n "${PREVIOUS_ID:-}" ] && [ "${PREVIOUS_ID}" != "$SNAPSHOT_ID" ]; then
   SNAPSHOTS+=("$PREVIOUS_ID")
 fi
-RECOVERY_JSON="$BASE_ROOT/recovery.json"
-if [ "${EXPORT_RECOVERY:-1}" = "1" ]; then
-  "$PYTHON" -m web.ci.export_recovery --out "$RECOVERY_JSON" --catalog "$CATALOG" || echo '{"rows":[]}' > "$RECOVERY_JSON"
-fi
-RECOVERY_ARG=()
-if [ -f "$RECOVERY_JSON" ]; then
-  RECOVERY_ARG=(--recovery "$RECOVERY_JSON")
-fi
-
 for id in "${SNAPSHOTS[@]}"; do
   "$PYTHON" -m web.publish --root "$GOLD_ROOT" --snapshot-id "$id" --out "$BASE_ROOT/v1-$id"
   "$PYTHON" -m web.optimize build "$BASE_ROOT/v1-$id/$id" "$BASE_ROOT/v2-$id"
   rm -r -- "$BASE_ROOT/v1-$id"
   "$PYTHON" -m web.public_views --root "$GOLD_ROOT" --snapshot-id "$id" \
-    --base "$BASE_ROOT/v2-$id" --out "$BASE_ROOT/v6-$id" "${RECOVERY_ARG[@]}"
+    --base "$BASE_ROOT/v2-$id" --out "$BASE_ROOT/v6-$id"
   rm -r -- "$BASE_ROOT/v2-$id"
 done
 PREVIOUS_ARG=()

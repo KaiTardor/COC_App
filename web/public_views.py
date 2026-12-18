@@ -231,22 +231,53 @@ def build_views(snapshot, blobs, legacy=False, recovery=None):
     single("league-months", months)
     single("examples", {kind: profiles.explorer_examples(snapshot, kind) for kind in ("clan", "player")})
 
-    if recovery:
+    recovery_rows = list(recovery.get("rows", [])) if recovery else []
+    tracking_rows = []
+    try:
+        with connection(snapshot) as con:
+            tables = {row[0] for row in con.execute(
+                "select table_name from information_schema.tables where table_schema = 'main'"
+            ).fetchall()}
+            if not recovery_rows and "clan_recovery_status" in tables:
+                recovery_rows = con.execute("""
+                    select clan_tag, recovery_status, months_from, months_to,
+                           last_recovered_month, cast(updated_at as varchar)
+                    from clan_recovery_status
+                    order by clan_tag
+                """).fetchall()
+                recovery_rows = [
+                    {"clan_tag": r[0], "recovery_status": r[1], "months_from": r[2],
+                     "months_to": r[3], "last_recovered_month": r[4], "updated_at": r[5]}
+                    for r in recovery_rows
+                ]
+            if "clan_tracking_status" in tables:
+                tracking_rows = con.execute("""
+                    select clan_tag, tracking_status
+                    from clan_tracking_status
+                    order by clan_tag
+                """).fetchall()
+    except Exception:
+        pass
+
+    if recovery_rows:
         index("clan-recovery", (
             (row["clan_tag"], {
                 "status": row["recovery_status"],
-                "months_from": row["months_from"],
-                "months_to": row["months_to"],
-                "last_recovered_month": row["last_recovered_month"],
-                "updated_at": row["updated_at"],
+                "months_from": row.get("months_from"),
+                "months_to": row.get("months_to"),
+                "last_recovered_month": row.get("last_recovered_month"),
+                "updated_at": row.get("updated_at"),
             })
-            for row in recovery.get("rows", [])
+            for row in recovery_rows
             if row.get("clan_tag")
         ), 16)
         single("clan-recovery-note", {
-            "lookback_months": recovery.get("lookback_months"),
-            "note": recovery.get("note"),
+            "lookback_months": (recovery or {}).get("lookback_months"),
+            "note": (recovery or {}).get("note") or
+                "Ventana reciente de recuperación automática. ClanReport muestra el histórico completo disponible.",
         })
+    if tracking_rows:
+        index("clan-tracking", ((r[0], {"status": r[1]}) for r in tracking_rows), 16)
     preview = None
     available = analysis.attack_seasons(snapshot, "cwl")
     if not legacy:

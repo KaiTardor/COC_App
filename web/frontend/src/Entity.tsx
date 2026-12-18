@@ -117,31 +117,80 @@ function recoveryLabel(lang: Lang, status: string) {
 function ClanRecoveryStatus({ snapshot, lang, tag, hasSummary }: ViewProps & { tag: string; hasSummary: boolean }) {
   const t = (en: string, es: string) => copy(lang, en, es)
   const row = useResource(signal => snapshot.view<RecoveryRow>('clan-recovery', tag, signal), [snapshot, tag])
+  const tracking = useResource(signal => snapshot.view<{ status: string }>('clan-tracking', tag, signal), [snapshot, tag])
   const note = useResource(signal => snapshot.view<RecoveryNote>('clan-recovery-note', null, signal), [snapshot])
-  const requestUrl = `mailto:clanreport@proton.me?subject=${encodeURIComponent(`ClanReport clan request ${tag}`)}&body=${encodeURIComponent(
-    `Clan tag: ${tag}\nRequest: activate / reactivate / review tracking\n\n(Please do not include passwords or private tokens.)`
-  )}`
+  const [open, setOpen] = useState(false)
+  const [requestType, setRequestType] = useState('activate')
+  const [contact, setContact] = useState('')
+  const [comment, setComment] = useState('')
+  const [state, setState] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle')
 
   const status = row.value?.status
+  const active = tracking.value?.status === 'ACTIVE'
   const showDataPending = status === 'recovered' && !hasSummary
+  const endpoint = (import.meta as any).env?.VITE_CLANREQUEST_URL || ''
+  const turnstileKey = (import.meta as any).env?.VITE_TURNSTILE_SITE_KEY || ''
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault()
+    if (!endpoint) { setState('error'); return }
+    setState('sending')
+    try {
+      const turnstile = (window as any).turnstile
+      const turnstileToken = turnstile?.getResponse?.() || ''
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clan_tag: tag, request_type: requestType, contact, comment, turnstile_token: turnstileToken }),
+      })
+      if (!response.ok) throw new Error('request failed')
+      setState('sent')
+      setComment('')
+    } catch {
+      setState('error')
+    }
+  }
 
   return <section className="panel space-y-2" aria-label={t('Tracking and recovery', 'Seguimiento y recuperación')}>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2>{t('Tracking and recovery', 'Seguimiento y recuperación')}</h2>
-      <a className="subtle" href={requestUrl}>{t('Request activation / review', 'Solicitar activación / revisión')}</a>
+      <button type="button" className="subtle" onClick={() => setOpen(v => !v)}>
+        {open ? t('Close form', 'Cerrar formulario') : t('Request activation / review', 'Solicitar activación / revisión')}
+      </button>
     </div>
-    {status ? <p><strong>{recoveryLabel(lang, status)}</strong>
+    <p><strong>{active ? t('Active tracking', 'Seguimiento activo') : t('Tracking status not public', 'Estado de seguimiento no público')}</strong></p>
+    {status ? <p>{recoveryLabel(lang, status)}
       {row.value?.months_from && row.value?.months_to && <span className="muted"> · {row.value.months_from} → {row.value.months_to}</span>}
       {row.value?.last_recovered_month && <span className="muted"> · {t('last recovered month', 'último mes recuperado')}: {row.value.last_recovered_month}</span>}
-    </p> : <p className="muted">{t('No public recovery request is recorded for this clan. You can request activation or review.',
-      'No hay una solicitud pública de recuperación registrada para este clan. Puedes solicitar activación o revisión.')}</p>}
+    </p> : <p className="muted">{t('No public recovery request is recorded for this clan.', 'No hay una solicitud pública de recuperación registrada para este clan.')}</p>}
     {showDataPending && <p className="muted">{t('Recovery was processed, but the normal-war data will appear only after the published snapshot includes it.',
       'La recuperación se procesó, pero los datos de guerras normales aparecerán cuando la instantánea publicada los incluya.')}</p>}
     {status === 'inaccessible' && <p className="muted">{t('The clan war log was not public when checked. Make it public and request a review.',
       'El registro de guerras no era público al comprobarlo. Hazlo público y solicita una revisión.')}</p>}
     {note.value?.note && <p className="muted text-sm">{note.value.note}</p>}
-    <p className="muted text-sm">{t('Requests are handled by the owner. No account or token is required on this page.',
-      'Las solicitudes las gestiona el propietario. Esta página no pide cuenta ni token.')}</p>
+    {open && <form className="space-y-3" onSubmit={submit}>
+      <label>{t('Request type', 'Tipo de solicitud')}
+        <select value={requestType} onChange={e => setRequestType(e.target.value)}>
+          <option value="activate">{t('Activate tracking', 'Activar seguimiento')}</option>
+          <option value="reactivate">{t('Reactivate tracking', 'Reactivar seguimiento')}</option>
+          <option value="review">{t('Review / recovery', 'Revisión / recuperación')}</option>
+        </select>
+      </label>
+      <label>{t('Contact (optional)', 'Contacto (opcional)')}
+        <input value={contact} onChange={e => setContact(e.target.value)} maxLength={120} placeholder={t('Email or Discord', 'Correo o Discord')} />
+      </label>
+      <label>{t('Comment (optional)', 'Comentario (opcional)')}
+        <textarea value={comment} onChange={e => setComment(e.target.value)} maxLength={500} rows={3} />
+      </label>
+      {turnstileKey && <div className="cf-turnstile" data-sitekey={turnstileKey}></div>}
+      <button type="submit" disabled={state === 'sending'}>{state === 'sending' ? t('Sending...', 'Enviando...') : t('Send request', 'Enviar solicitud')}</button>
+      {state === 'sent' && <p role="status">{t('Request received. It will be processed through the normal scheduled queue.',
+        'Solicitud recibida. Se procesará en la cola programada normal.')}</p>}
+      {state === 'error' && <p role="status">{t('The request could not be sent. Please try again later.',
+        'No se pudo enviar la solicitud. Inténtalo más tarde.')}</p>}
+      <p className="muted text-sm">{t('No account or password required. Contact details are used only to handle this request.',
+        'No se requiere cuenta ni contraseña. Los datos de contacto solo se usan para gestionar esta solicitud.')}</p>
+    </form>}
   </section>
 }
 

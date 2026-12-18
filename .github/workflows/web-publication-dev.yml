@@ -42,7 +42,7 @@ concurrency:
 
 jobs:
   publish:
-    if: github.ref == 'refs/heads/experiment/web-serving-poc'
+    if: github.ref == 'refs/heads/experiment/web-serving-poc' || github.ref == 'refs/heads/feat/recovery-status-dev'
     runs-on: ubuntu-latest
     environment: cloudflare-dev
     timeout-minutes: 60
