@@ -364,11 +364,14 @@ jobs:
     timeout-minutes: 15
     env:
       DEV_OPERATION: verify
-      BASE_ROOT: ${{ runner.temp }}/dev-verification
-      PUBLICATION_RECORD: ${{ runner.temp }}/dev-verification/publication-record.json
       WRANGLER_SEND_METRICS: 'false'
       WRANGLER_HIDE_BANNER: 'true'
     steps:
+      - name: Prepare verification directory
+        run: |
+          work=$(mktemp -d "$RUNNER_TEMP/clanreport-verify.XXXXXXXX")
+          echo "BASE_ROOT=$work" >> "$GITHUB_ENV"
+          echo "PUBLICATION_RECORD=$work/publication-record.json" >> "$GITHUB_ENV"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
