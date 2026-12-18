@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, useEffect, useState } from 'react'
+import { Component, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Link, NavLink, Route, Routes, useLocation, useNavigationType, useSearchParams } from 'react-router-dom'
@@ -10,8 +10,8 @@ import logo from '../../../app/static/coc-analytics.svg'
 import fontLicense from '../../../app/static/silkscreen-OFL.txt?url&no-inline'
 import { connect } from './data'
 import type { Row } from './data'
-import { badgeUrl, Cards, copy, DataTable, Empty, entityUrl, favorites, fmt, forgetFavorite, linkedColumn, percent,
-  Status, useRecents, useResource } from './ui'
+import { badgeUrl, Cards, copy, DataTable, Empty, entityUrl, favorites, fmt, forgetFavorite, LimitedList, linkedColumn, percent,
+  readPreference, Status, useRecents, useResource, writePreference } from './ui'
 import type { Lang, ViewProps } from './ui'
 import './style.css'
 
@@ -102,11 +102,11 @@ function Home({ snapshot, lang }: ViewProps) {
           </span><span>{fmt(lang, count)}</span></Link></li>)}</ul> : <p className="muted">{t('No results', 'No hay resultados')}</p>}
       </section>)}</div>
     </section> : <Status lang={lang} error={hits.error} retry={hits.retry} />)}
-    {!!saved.length && <section className="panel"><h2>{t('Favorites', 'Favoritos')}</h2>{saved.map(item =>
+    {!!saved.length && <section className="panel"><h2>{t('Favorites', 'Favoritos')}</h2><LimitedList items={saved.map(item =>
       <div className="flex items-center justify-between gap-2" key={`${item.kind}/${item.tag}`}>
         <Link className="result" to={entityUrl(item.kind, item.tag)}>{item.name} · {item.tag}</Link>
         <button className="subtle" onClick={() => setSaved(forgetFavorite(item))}>{t('Remove favorite', 'Quitar favorito')}</button>
-      </div>)}</section>}
+      </div>)} more={n => t(`View ${n} more`, `Ver ${n} más`)} less={t('Show fewer favorites', 'Ver menos favoritos')} /></section>}
     <section><h2>{t('Explore the archive', 'Explora el histórico')}</h2>
       <div className="grid grid-cols-2 gap-3">{areas.map(([path, en, es, icon, identity]) => <Link className={`shortcut identity-${identity}`} to={path} key={path}>
         <span>{t(en, es)}</span><img src={icon} alt="" /></Link>)}</div>
@@ -150,6 +150,9 @@ function App() {
   const [params, setParams] = useSearchParams()
   const [lang, setLang] = useState<Lang>(() => preferredLanguage(params.get('lang')))
   const [menu, setMenu] = useState(false)
+  const [collapsed, setCollapsed] = useState(() => readPreference('clanreport.sidebar-collapsed', false))
+  const scroll = useRef(new Map<string, number>())
+  const previousPath = useRef(location.pathname)
   const t = (en: string, es: string) => copy(lang, en, es)
   const connection = useResource(connect, [])
   const snapshot = connection.value
@@ -163,9 +166,41 @@ function App() {
     try { localStorage.setItem('clanreport.locale', lang) } catch { /* Locale remains available for this visit. */ }
   }, [lang])
   useEffect(() => {
+    const previous = window.history.scrollRestoration
+    window.history.scrollRestoration = 'manual'
+    return () => { window.history.scrollRestoration = previous }
+  }, [])
+  useEffect(() => {
     setMenu(false)
-    if (navigationType === 'PUSH' && !location.hash) window.scrollTo(0, 0)
   }, [location.pathname])
+  useLayoutEffect(() => {
+    const changedPath = previousPath.current !== location.pathname
+    previousPath.current = location.pathname
+    const entry = typeof location.state?.restoreEntry === 'string' ? location.state.restoreEntry : location.key
+    const desired = navigationType === 'POP' || entry !== location.key ? scroll.current.get(entry) : undefined
+    let restoring = desired !== undefined && !location.hash
+    const remember = () => { if (!restoring) scroll.current.set(location.key, window.scrollY) }
+    const resize = new ResizeObserver(() => {
+      if (!restoring) return
+      window.scrollTo(0, desired!)
+      if (Math.abs(window.scrollY - desired!) < 2) { restoring = false; resize.disconnect(); remember() }
+    })
+    const interrupt = () => { restoring = false; resize.disconnect(); remember() }
+    if (restoring) resize.observe(document.getElementById('content')!)
+    else if (navigationType === 'PUSH' && changedPath && !location.hash) window.scrollTo(0, 0)
+    if (!restoring) remember()
+    window.addEventListener('scroll', remember, { passive: true })
+    window.addEventListener('wheel', interrupt, { passive: true })
+    window.addEventListener('touchstart', interrupt, { passive: true })
+    document.addEventListener('click', remember, true)
+    return () => {
+      resize.disconnect()
+      window.removeEventListener('scroll', remember)
+      window.removeEventListener('wheel', interrupt)
+      window.removeEventListener('touchstart', interrupt)
+      document.removeEventListener('click', remember, true)
+    }
+  }, [location.key, location.pathname, location.hash, location.state, navigationType])
   function changeLanguage(nextLang: Lang) {
     setLang(nextLang)
     if (params.has('lang')) {
@@ -181,10 +216,15 @@ function App() {
     return matchesProfile ? <Link className={`identity-${identity}`} to={path} aria-current="location">{label}</Link>
       : <NavLink className={`identity-${identity}`} to={path}>{label}</NavLink>
   }
-  return <div className="app-layout">
+  const sidebarAction = collapsed ? t('Expand sidebar', 'Expandir menú lateral') : t('Collapse sidebar', 'Contraer menú lateral')
+  return <div className={`app-layout${collapsed ? ' sidebar-collapsed' : ''}`}>
     <a className="skip" href="#content">{t('Skip to content', 'Ir al contenido')}</a>
     <header className="sidebar">
       <div className="brand-row"><Link to="/" className="brand"><img src={logo} alt="ClanReport" width="146" height="32" /></Link>
+        <button type="button" className="icon-action sidebar-toggle" aria-label={sidebarAction} data-label={sidebarAction}
+          aria-expanded={!collapsed} aria-controls="sidebar-menu" onClick={() => {
+            setCollapsed(!collapsed); writePreference('clanreport.sidebar-collapsed', !collapsed)
+          }}>{collapsed ? '›' : '‹'}</button>
         <button type="button" className="subtle menu-toggle" aria-expanded={menu} aria-controls="sidebar-menu"
           onClick={() => setMenu(!menu)}>{t('Menu', 'Menú')}</button></div>
       <div className={`sidebar-menu${menu ? ' open' : ''}`} id="sidebar-menu">

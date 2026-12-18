@@ -13,6 +13,7 @@ from app.services.database import connection
 
 from .benchmark import json_records
 from .contract import encode, pinned_snapshot
+from .equivalent import REFERENCE
 from .optimize import Blobs, load
 from .publish import public_audit
 
@@ -38,6 +39,7 @@ ATTACKS = """
 DEFENSE = """
     select p.player_tag, strftime(a.month_start_date, '%Y-%m') as month, a.war_type, a.attacker_th,
            count(*) as attacks, count(a.stars) as scored, sum(a.stars)::bigint as stars_sum,
+           count_if(a.stars = 3)::bigint as triples,
            count(a.destruction_pct) as measured, sum(a.destruction_pct) as destruction_sum
     from fct_war_attacks a join dim_player p on a.id_defender = p.id_player
     where p.player_tag is not null and a.attacker_th is not null
@@ -49,6 +51,8 @@ ROSTER = """
            p.player_tag as tag, coalesce(p.player_name, p.player_tag) as player, p.town_hall_level as observed_th,
            count(*)::bigint as participations,
            sum(w.attacks_used)::bigint as attacks_used, sum(w.attacks_available)::bigint as attacks_available,
+           sum(w.attacks_used) filter (where w.attacks_available is not null)::bigint as eligible_used,
+           sum(w.attacks_available) filter (where w.attacks_used is not null)::bigint as eligible_available,
            sum(w.scored_attacks)::bigint as sample, sum(w.attack_stars)::bigint as stars,
            sum(w.triples)::bigint as triples,
            sum(w.destruction_sum) as destruction_sum, sum(w.attacks_with_destruction)::bigint as measured
@@ -149,6 +153,31 @@ DATASETS = {
     "peers": (192, PEERS),
 }
 
+LEAGUE_LINEUPS = """
+    select strftime(w.month_start_date, '%Y-%m'), d.division_id::varchar, d.division_name,
+           w.town_hall_level, count(*),
+           sum(w.attacks_used) filter (where w.attacks_available is not null)::bigint,
+           sum(w.attacks_available) filter (where w.attacks_used is not null)::bigint,
+           count(*) filter (where w.attacks_used is not null and w.attacks_available is not null)
+    from fct_war_player_participation w
+    join dim_cwl_group g using (id_group)
+    join dim_division d on g.id_division = d.id_division
+    where w.war_type = 'cwl' and w.month_start_date is not null
+    group by all order by 1, 2, 4
+"""
+
+LEAGUE_ATTACKS = """
+    select strftime(a.month_start_date, '%Y-%m'), d.division_id::varchar, d.division_name,
+           a.attacker_th, a.defender_th, count(a.stars), count_if(a.stars = 3)::bigint,
+           sum(a.stars)::bigint, count(a.destruction_pct),
+           round(sum(a.destruction_pct::decimal(18, 8)), 8)::double
+    from fct_war_attacks a
+    join dim_cwl_group g using (id_group)
+    join dim_division d on g.id_division = d.id_division
+    where a.war_type = 'cwl' and a.month_start_date is not null
+    group by all order by 1, 2, 4, 5
+"""
+
 
 def search_highlights(snapshot, blobs):
     """Cache terminal answers for frequently occurring corpus words, not arbitrary substrings."""
@@ -220,6 +249,12 @@ def build_views(snapshot, blobs, legacy=False):
               for row in analysis.league_groups(snapshot, None, None)}
     by_clan = {}
     with connection(snapshot) as con:
+        if not legacy:
+            single("league-analytics", {
+                "lineups": con.execute(LEAGUE_LINEUPS).fetchall(),
+                "attacks": con.execute(LEAGUE_ATTACKS).fetchall(),
+            })
+
         def group_values():
             for key, rows in keyed(con, GROUPS):
                 group = groups.get(key)
@@ -228,7 +263,9 @@ def build_views(snapshot, blobs, legacy=False):
                 for row in rows:
                     if row["clan_tag"]:
                         by_clan.setdefault(row["clan_tag"], []).append(
-                            {name: group[name] for name in ("month", "group_key", "division_name", "names", "wars", "rounds", "clans")})
+                            {**{name: group[name] for name in ("month", "group_key", "division_name", "names", "wars", "rounds", "clans")},
+                             **({"links": [[item["clan_name"], item["clan_tag"]]
+                                           for item in rows if item["clan_tag"]][:2]} if not legacy else {})})
                 yield key, {**group, "participants": rows}
         if legacy:
             index("groups", group_values(), 128)
@@ -238,7 +275,7 @@ def build_views(snapshot, blobs, legacy=False):
             return public
         adaptive("groups", group_values(), 160)
         adaptive("clan-groups", by_clan.items(), 160)
-        for name, (target, sql) in DATASETS.items():
+        for name, (target, sql) in {**DATASETS, "equivalent-attacks": (256, REFERENCE)}.items():
             fields = []
 
             def compact():

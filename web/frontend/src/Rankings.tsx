@@ -1,14 +1,14 @@
 import { useEffect } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { useLocation, useSearchParams } from 'react-router-dom'
 import neutralShield from '../../../app/static/neutral-shield.svg'
 import type { RankFilter, Row, Scopes } from './data'
-import { allowed, badgeUrl, Cards, copy, DataTable, divisionLabel, Empty, entityUrl, fmt, percent, preferredSeason,
+import { allowed, badgeUrl, Cards, copy, DataTable, divisionLabel, Empty, EntityName, Filters, fmt, Info, percent, preferredSeason,
   readPreference, seasonLabel, Select, Share, Status, useResource, writePreference } from './ui'
 import type { ViewProps } from './ui'
 
 const metrics = {
   triples: ['Triples (%)', 'Triples (%)'], avg_stars: ['Stars per attack', 'Estrellas por ataque'],
-  destruction: ['Destruction (%)', 'Destrucción (%)'], wins: ['Win rate (%)', 'Victorias (%)'],
+  destruction: ['Destruction (%)', 'Destrucción (%)'], wins: ['Win rate (%)', 'Tasa de victorias (%)'],
   usage: ['Attack usage (%)', 'Uso de ataques (%)'],
 } as const
 const aliases: Record<string, string> = { estrellas: 'avg_stars', destruccion: 'destruction', victorias: 'wins', uso: 'usage' }
@@ -17,6 +17,7 @@ const prefix = 'clanreport.rankings'
 export default function Rankings({ snapshot, lang }: ViewProps) {
   const t = (en: string, es: string) => copy(lang, en, es)
   const [params, setParams] = useSearchParams()
+  const { key, state } = useLocation()
   const scopes = useResource(async signal => {
     const [rank, sample] = await Promise.all([snapshot.scopes(signal),
       snapshot.view<Record<string, Record<string, number>>>('ranking-seasons', null, signal)])
@@ -58,17 +59,19 @@ export default function Rankings({ snapshot, lang }: ViewProps) {
   const defense = allowed(requested[1] ?? null, defenders)
   const pair = attack && defense ? `${attack}/${defense}` : ''
   const ready = Boolean(season && (kind === 'clan' ? division : pair))
-  const result = useResource(signal => ready ? snapshot.ranking({ ...filter, pair }, signal) : Promise.resolve([]),
-    [snapshot, kind, season, mode, division, metric, minimum, pair, ready])
-  const selected = { kind, mode, season, division, metric, minimum: String(minimum), pair }
+  const topN = allowed(get('top'), ['10', '25', '50', '100', 'all'], '100')
+  const allRanks = topN === 'all'
+  const result = useResource(signal => ready ? snapshot.ranking({ ...filter, pair }, signal, allRanks ? Infinity : 100) : Promise.resolve([]),
+    [snapshot, kind, season, mode, division, metric, minimum, pair, ready, allRanks])
+  const selected = { kind, mode, season, division, metric, minimum: String(minimum), pair, top: topN }
   const pairsLoaded = !!options.value
   useEffect(() => {
     if (!season || (kind === 'player' && !pairsLoaded)) return
-    writePreference(scope, { season, division, metric, minimum: String(minimum), pair: pair || requested.filter(Boolean).join('/') }, sessionStorage)
+    writePreference(scope, { season, division, metric, minimum: String(minimum), top: topN, pair: pair || requested.filter(Boolean).join('/') }, sessionStorage)
     writePreference(`${prefix}.mode`, mode, sessionStorage)
     if (mode === 'cwl') writePreference(`${prefix}.cwl-kind`, kind, sessionStorage)
     writePreference(`${prefix}.last-season`, season, sessionStorage)
-  }, [scope, kind, mode, season, division, metric, minimum, pair, pairsLoaded])
+  }, [scope, kind, mode, season, division, metric, minimum, pair, pairsLoaded, topN])
 
   const switchScope = (nextMode: string, nextKind: string) => setParams({
     mode: nextMode, kind: nextKind, ...(params.has('lang') ? { lang } : {}),
@@ -87,23 +90,30 @@ export default function Rankings({ snapshot, lang }: ViewProps) {
   const tagKey = kind === 'player' ? 'tag' : 'clan_tag'
   const measure = metric === 'wins' ? 'win_rate' : metric
   const metricLabel = metrics[metric as keyof typeof metrics][lang === 'es' ? 1 : 0]
-  const rows = result.value
+  const rows = allRanks ? result.value : result.value?.filter(row => Number(row.position) <= Number(topN))
   const top = rows?.[0]
   const display = (row: Row) => {
     const value = typeof row[measure] === 'number' ? row[measure] : null
     return metric === 'avg_stars' ? fmt(lang, value) : percent(lang, value)
   }
   const returnTo = `/rankings?${new URLSearchParams(selected)}`
+  const context = `${seasonLabel(lang, season)} · ${metricLabel}${mode === 'cwl' ?
+    ` · ${division ? divisionLabel(lang, names?.[division] ?? division) : t('All divisions', 'Todas las divisiones')}` : ''}${pair ? ` · TH ${attack} ↔ TH ${defense}` : ''}`
+  const population = t('Rankings represent captured wars and available samples, not all players or wars. Equal scores share a position.',
+    'Los rankings representan guerras capturadas y muestras disponibles, no todos los jugadores ni todas las guerras. Las puntuaciones iguales comparten posición.')
+  const presets = ['5', '10', '20', '30']
 
   return <section className="space-y-5 identity-rankings">
-    <h1 className="hero">Rankings</h1>
+    <div className="hero panel-heading"><h1>Rankings</h1><Info label={t('About ranking coverage', 'Acerca de la cobertura del ranking')}>{population}</Info></div>
     {!scopes.value ? <Status lang={lang} error={scopes.error} retry={scopes.retry} /> : <>
       <div className="section-tabs" aria-label={t('War format', 'Modalidad')}>
         <button aria-pressed={mode === 'cwl'} onClick={() => switchScope('cwl', saved('cwl-kind') || 'player')}>CWL</button>
         <button aria-pressed={mode === 'normal'} onClick={() => switchScope('normal', 'player')}>{t('Normal wars', 'Guerras normales')}</button>
       </div>
-      <section className="panel space-y-3" aria-label={t('Ranking filters', 'Filtros de ranking')}>
-        <div className="grid grid-cols-2 items-end gap-3 md:grid-cols-4">
+      <Filters lang={lang} onReset={reset} info={`${context}. ${population}`}
+        headerActions={<Share lang={lang} compact selection={{ ...selected, pestana: mode, modalidad: mode, temporada: season.slice(0, 7),
+          tipo: kind === 'clan' ? 'clanes' : 'jugadores', metrica: metric, minimo: String(minimum), ataque: attack, defensa: defense }} />}>
+        <div className="ranking-filter-row ranking-filter-primary">
           {mode === 'cwl' && <Select label={t('Entity', 'Entidad')} value={kind}
             options={[[ 'player', t('Players', 'Jugadores')], ['clan', t('Clans', 'Clanes')]]} onChange={value => switchScope(mode, value)} />}
           <Select label={t('Season', 'Temporada')} value={season} options={seasons.map(value => [value, seasonLabel(lang, value)])}
@@ -112,32 +122,26 @@ export default function Rankings({ snapshot, lang }: ViewProps) {
             [value, value ? divisionLabel(lang, names?.[value] ?? value) : t('All', 'Todas')])} onChange={value => update({ division: value })} />}
           <Select label={t('Metric', 'Métrica')} value={metric} options={choices.map(value =>
             [value, metrics[value as keyof typeof metrics][lang === 'es' ? 1 : 0]])} onChange={value => update({ metric: value })} />
+        </div>
+        <div className="ranking-filter-row ranking-filter-secondary">
           {kind === 'player' && <>
             <Select label={t('Attacker Town Hall', 'Ayuntamiento atacante')} value={attack} options={attackers.map(value => [value, `TH ${value}`])}
               onChange={value => update({ pair: value })} />
             <Select label={t('Defender Town Hall', 'Ayuntamiento defensor')} value={defense} options={defenders.map(value => [value, `TH ${value}`])}
               onChange={value => update({ pair: `${attack}/${value}` })} />
           </>}
+            <label>{kind === 'player' ? t('Minimum attacks', 'Mínimo de ataques') : t('Minimum wars', 'Mínimo de guerras')}
+              <input key={minimum} defaultValue={minimum} type="number" min={5} max={100} step={1} list="rank-sample-presets"
+                onBlur={event => {
+                  const value = Number(event.currentTarget.value)
+                  if (Number.isInteger(value) && value >= 5 && value <= 100) {
+                    if (value !== minimum) update({ minimum: String(value) })
+                  } else event.currentTarget.value = String(minimum)
+                }} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }} />
+              <datalist id="rank-sample-presets">{presets.map(value => <option key={value} value={value} />)}</datalist>
+            </label>
         </div>
-        <details open>
-          <summary>{t('Advanced filters', 'Filtros avanzados')}</summary>
-          <div className="mt-2 flex flex-wrap items-end gap-3">
-            <Select label={kind === 'player' ? t('Minimum attacks', 'Mínimo de ataques') : t('Minimum wars', 'Mínimo de guerras')}
-              value={String(minimum)} options={Array.from({ length: 96 }, (_, i) => [String(i + 5), String(i + 5)])}
-              onChange={value => update({ minimum: value })} />
-            <button className="subtle" onClick={reset}>{t('Reset filters', 'Restablecer filtros')}</button>
-            <Share lang={lang} selection={{ ...selected, pestana: mode, modalidad: mode, temporada: season.slice(0, 7),
-              tipo: kind === 'clan' ? 'clanes' : 'jugadores', metrica: metric, minimo: String(minimum), ataque: attack, defensa: defense }} />
-          </div>
-        </details>
-      </section>
-      {season && <p className="muted">{seasonLabel(lang, season)} · {metricLabel}
-        {mode === 'cwl' && ` · ${division ? divisionLabel(lang, names?.[division] ?? division) : t('All divisions', 'Todas las divisiones')}`}
-        {pair && ` · TH ${attack} ↔ TH ${defense}`}</p>}
-      <p className="muted">{t('Ties share a position; sample size does not break ties.',
-        'Los empates comparten posición; la muestra no rompe el empate.')}
-        {mode === 'normal' && ` ${t('Normal wars have much lower individual coverage than CWL.',
-          'Las guerras normales tienen una cobertura individual mucho menor que CWL.')}`}</p>
+      </Filters>
       {!season ? <Empty lang={lang} message={t('No seasons with sufficient observations', 'No hay temporadas con observaciones suficientes')} />
         : options.error ? <Status lang={lang} error retry={options.retry} />
         : (kind === 'player' && !pairsLoaded) || !rows ? <Status lang={lang} error={result.error} retry={result.retry} />
@@ -147,15 +151,22 @@ export default function Rankings({ snapshot, lang }: ViewProps) {
             [t('Participants shown', 'Participantes mostrados'), fmt(lang, rows.length)],
             [t('Ranking sample', 'Muestra del ranking'), fmt(lang, rows.reduce((total, row) => total + Number(row.sample), 0))],
           ]} />
-          <p className="muted">{t('Best result', 'Mejor resultado')}: {display(top)} · {metricLabel}
-            {metric === 'triples' && <> · {top.player}: {fmt(lang, Number(top.triple_count))}/{fmt(lang, Number(top.sample))} {t('triple attacks', 'ataques triples')}</>}</p>
-          <DataTable lang={lang} title={t('Top 100', 'Primeros 100')} searchText={kind === 'player' ? t('Search player', 'Buscar jugador') : t('Search clan', 'Buscar clan')} rows={rows} pageSize={100} columns={[
+          <DataTable lang={lang} title={t('Ranking results', 'Resultados del ranking')}
+            info={<>{context}. {population} {metric === 'wins' && t('Win rate uses known outcomes and never counts draws as wins.',
+              'La tasa de victorias usa resultados conocidos y nunca cuenta empates como victorias.')}{' '}
+              {t('“All available” uses the full cohort when published; some materialized cohorts publish at most the first 100.',
+                '«Todos los disponibles» usa la cohorte completa cuando está publicada; algunas cohortes precalculadas solo publican los 100 primeros.')}</>}
+            controls={<Select label={t('Result limit', 'Límite de resultados')} value={topN}
+              options={[...['10', '25', '50', '100'].map((value): [string, string] => [value, t(`Top ${value}`, `Primeros ${value}`)]),
+                ['all', t('All available', 'Todos los disponibles')]]} onChange={value => update({ top: value })} />}
+            searchText={kind === 'player' ? t('Search player', 'Buscar jugador') : t('Search clan', 'Buscar clan')} rows={rows} columns={[
             { key: 'position', title: t('Position', 'Posición') },
             { key: entityKey, title: kind === 'player' ? t('Player', 'Jugador') : 'Clan', render: row =>
-              <Link className="entity-cell" to={`${entityUrl(kind, String(row[tagKey]))}?origen=rankings`} state={{ returnTo }}>
+              <span className="entity-cell">
                 {kind === 'clan' && <img src={badgeUrl(row.badge_url) ?? neutralShield} width="24" height="24" alt="" />}
-                {row[entityKey] ?? row[tagKey]}</Link> },
-            { key: tagKey, title: 'Tag' },
+                <EntityName kind={kind} tag={row[tagKey]} search="?origen=rankings" state={{ returnTo, returnEntry: state?.restoreEntry ?? key }}>
+                  {row[entityKey]}</EntityName></span> },
+            { key: tagKey, title: 'Tag', hidden: true },
             { key: 'sample', title: kind === 'player' ? t('Attacks', 'Ataques') : t('Wars', 'Guerras') },
             { key: measure, title: metricLabel, render: display },
           ]} />

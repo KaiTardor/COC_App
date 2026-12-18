@@ -49,6 +49,15 @@ def batch_statement(function, alias, kind, *, capped=False):
     ):
         raise ValueError(f"Unexpected query filters: {function.__name__}")
     head = projection.replace("select ", f"select {tag} as entity_tag, ", 1)
+    if kind == "clan" or capped:
+        # Use the same joined dimension as the name; do not infer identity
+        # from search results. The live Render projection stays unchanged.
+        name, opponent = ("o.clan_name as opponent,", "o.clan_tag as opponent_tag,") if kind == "clan" else (
+            "rival.player_name as rival,", "rival.player_tag as rival_tag,"
+        )
+        if head.count(name) != 1:
+            raise ValueError(f"Unexpected opponent projection: {function.__name__}")
+        head = head.replace(name, f"{name} {opponent}", 1)
     order = tail.strip()
     qualify = ""
     if capped:
