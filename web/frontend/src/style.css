@@ -68,6 +68,10 @@ button:disabled { opacity: .5; cursor: default; }
 button[aria-pressed="true"] { color: var(--accent); background: var(--tint); border-color: var(--accent); }
 label { display: block; min-width: 0; font-size: .88rem; font-weight: 550; color: var(--text); }
 select, input, textarea { display: block; width: 100%; min-width: 0; min-height: 2.45rem; margin-top: .25rem; padding: .38rem .55rem; border: 1px solid var(--line); border-radius: .45rem; background: var(--surface); color: var(--text); font-size: 1rem; }
+.explorer-tag-input { display: flex; align-items: center; margin-top: .25rem; padding-inline-start: .55rem;
+  border: 1px solid var(--line); border-radius: .45rem; background: var(--surface); }
+.explorer-tag-input:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.explorer-tag-input input { margin: 0; padding-inline-start: .2rem; border: 0; background: transparent; outline: none; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .result { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding-block: .45rem; overflow-wrap: anywhere; }
@@ -154,12 +158,15 @@ tbody tr:nth-child(even) { background: color-mix(in srgb, var(--surface) 55%, tr
 .filter-row { display: flex; align-items: end; flex-wrap: wrap; gap: .5rem; }
 .filter-row > label { flex: 1 1 8rem; max-width: 19rem; }
 .filter-row label select, .filter-row label input { margin-top: .1rem; min-height: 2.2rem; padding-block: .2rem; }
-.filter-actions, .profile-actions { display: flex; gap: .3rem; margin-inline-start: auto; align-items: start; }
+.filter-actions, .profile-tools { display: flex; gap: .3rem; align-items: start; }
+.filter-actions { margin-inline-start: auto; }
+.profile-actions { display: grid; align-self: stretch; justify-items: end; align-content: space-between; gap: .55rem; }
 .profile-hero { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .75rem; }
 .profile-hero:not(:has(.profile-badge)) { grid-template-columns: minmax(0, 1fr) auto; }
 .profile-badge { width: clamp(3rem, 9vw, 6.5rem); aspect-ratio: 1; object-fit: contain; }
-.profile-tracking { display: flex; align-items: start; gap: .3rem; padding: .3rem;
-  border: 1px solid var(--line); border-radius: .45rem; font-size: .85rem; }
+.profile-tracking { display: flex; align-items: start; gap: .3rem; padding: .3rem .3rem .3rem .6rem;
+  max-width: 14rem; border: 1px solid var(--line); border-radius: .45rem;
+  background: var(--surface); color: var(--text); font-size: .85rem; }
 .profile-tracking > strong { align-self: center; }
 .list-end { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .25rem .75rem; }
 .list-toggle { min-height: 2rem; padding: .15rem .4rem; margin-inline-start: auto; }
@@ -174,5 +181,7 @@ tbody tr:nth-child(even) { background: color-mix(in srgb, var(--surface) 55%, tr
   .sidebar-menu.open, .sidebar-collapsed .sidebar-menu.open { display: block; margin-top: .45rem; }
   .panel { padding: .65rem .75rem; }
   .profile-hero { column-gap: .4rem; }
-.profile-actions { grid-column: 1 / -1; grid-row: 2; }
+  .profile-actions { display: contents; }
+  .profile-tools { grid-column: -2; grid-row: 1; align-self: start; }
+  .profile-tracking { grid-column: 1 / -1; justify-self: end; }
 }

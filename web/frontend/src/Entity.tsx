@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, Navigate, useLocation, useParams, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import neutralShield from '../../../app/static/neutral-shield.svg'
 import type { ClanHeader, Kind, PlayerHeader, Row } from './data'
 import { attackStats, clanSummary, defenseStats, group, number, playerSummary, ratio, roster, selectRows, sum } from './analytics'
@@ -54,43 +54,55 @@ function History({ lang, kind, rows, resultFilter = '', roundFilter = '', format
 
 function Examples({ snapshot, lang, kind }: ViewProps & { kind: Kind }) {
   const results = useResource(signal => snapshot.view<Record<Kind, Row[]>>('examples', null, signal), [snapshot])
-  const [term, setTerm] = useState('')
   const [params, setParams] = useSearchParams()
+  const navigate = useNavigate()
+  const t = (en: string, es: string) => copy(lang, en, es)
   const submitted = params.get('q') ?? ''
-  useEffect(() => setTerm(submitted), [submitted])
+  const [term, setTerm] = useState(submitted.replace(/^#+/u, ''))
+  useEffect(() => setTerm(submitted.replace(/^#+/u, '')), [submitted])
   const [recent, remember] = useRecents(kind)
-  const valid = Array.from(submitted.replace(/^#+/u, '')).length >= 2
-  const found = useResource(signal => valid ? snapshot.search(submitted, signal) : Promise.resolve(null),
-    [snapshot, submitted])
+  const tag = '#' + submitted.replace(/^#+/u, '').toUpperCase()
+  const valid = /^#[A-Z0-9]{2,31}$/u.test(tag)
+  const found = useResource(signal => valid ? snapshot.header(kind, tag, signal) : Promise.resolve(undefined),
+    [snapshot, kind, tag, valid])
   useEffect(() => {
-    if (found.value?.[kind].length) remember(submitted)
-  }, [found.value, kind, submitted])
+    if (!found.value) return
+    remember(tag)
+    const language = params.has('lang') ? `?${new URLSearchParams({ lang })}` : ''
+    navigate(`${entityUrl(kind, tag)}${language}`, { replace: true })
+  }, [found.value, kind, tag, lang, params, navigate])
   function submit(value: string) {
+    const input = value.trim().replace(/^#+/u, '').toUpperCase()
     const next = new URLSearchParams(params)
-    if (value) next.set('q', value)
-    else next.delete('q')
+    if (input) next.set('q', `#${input}`)
+    else return
+    if (next.get('q') === submitted && found.error) found.retry()
     setParams(next)
   }
-  const label = kind === 'clan' ? copy(lang, 'Clan explorer', 'Explorador de clanes') : copy(lang, 'Player explorer', 'Explorador de jugadores')
+  const label = kind === 'clan' ? t('Clan explorer', 'Explorador de clanes') : t('Player explorer', 'Explorador de jugadores')
   return <>
     <h1 className={`hero identity-${kind}`}>{label}</h1>
     <form className="panel flex items-end gap-3" role="search" onSubmit={event => {
       event.preventDefault()
-      submit(term.trim())
+      submit(term)
     }}>
-      <label className="flex-1">{copy(lang, 'Name or tag', 'Nombre o tag')}<input maxLength={80}
-        value={term} onChange={event => setTerm(event.target.value)} /></label>
-      <button>{copy(lang, 'Search', 'Buscar')}</button>
+      <label className="min-w-0 flex-1">{kind === 'clan' ? t('Clan tag', 'Etiqueta del clan') : t('Player tag', 'Etiqueta del jugador')}
+        <span className="explorer-tag-input">
+          <span aria-hidden="true">#</span>
+          <input required maxLength={32} value={term} autoCapitalize="characters" autoComplete="off" spellCheck={false}
+            onChange={event => setTerm(event.target.value.trimStart().replace(/^#+/u, ''))} />
+        </span>
+      </label>
+      <button type="submit">{t('Search', 'Buscar')}</button>
     </form>
     {!!recent.length && <div className="flex flex-wrap gap-2">{recent.map(item =>
       <button className="subtle" key={item} onClick={() => submit(item)}>{item}</button>)}</div>}
-    {submitted && (!valid ? <Empty lang={lang} message={copy(lang, 'Enter at least two characters.', 'Escribe al menos dos caracteres.')} />
-      : found.value ? found.value[kind].length ? <div className="panel">{found.value[kind].map(([tag, name, badge, level, wars]) =>
-        <Link className="result" key={tag} to={entityUrl(kind, tag)}><span className="entity-cell">
-          {kind === 'clan' && <img src={badgeUrl(badge) ?? neutralShield} width="28" height="28" alt="" />}
-          <span>{name}<small className="muted block">{tag} {level !== null && `· ${kind === 'player' ? 'TH' : 'Lv'} ${level}`}</small></span>
-        </span><span>{fmt(lang, wars)}</span></Link>)}</div>
-        : <Empty lang={lang} /> : <Status lang={lang} error={found.error} retry={found.retry} />)}
+    {submitted && (!valid ? <Empty lang={lang} message={t('Enter a tag with 2 to 31 letters or numbers.',
+      'Escribe una etiqueta de 2 a 31 letras o números.')} />
+      : found.identity && !found.value && !found.error ? <Empty lang={lang} message={kind === 'clan'
+        ? t(`Clan ${tag} was not found in ClanReport.`, `No encontramos el clan ${tag} en ClanReport.`)
+        : t(`Player ${tag} was not found in ClanReport.`, `No encontramos al jugador ${tag} en ClanReport.`)} />
+        : <Status lang={lang} error={found.error} retry={found.retry} />)}
     {!submitted && !!results.value?.[kind].length && <section className="panel"><h2>{copy(lang, 'Examples', 'Ejemplos')}</h2>
       {results.value[kind].map(row => <Link className="result" key={String(row.tag)} to={entityUrl(kind, String(row.tag))}>
         {row.name} · {row.tag}</Link>)}
@@ -104,11 +116,11 @@ function recoveryLabel(lang: Lang, status: string) {
   const labels: Record<string, [string, string]> = {
     pending: ['Queued for recovery', 'En cola de recuperación'],
     in_progress: ['Recovery in progress', 'Recuperación en curso'],
-    recovered: ['Recent recovery processed', 'Recuperación reciente procesada'],
+    recovered: ['Recent wars recovered', 'Guerras recientes recuperadas'],
     no_published_wars: ['No normal wars published for this window', 'No hay guerras normales publicadas para este periodo'],
     partial: ['Partial recovery', 'Recuperación parcial'],
     inaccessible: ['War log not public', 'Registro de guerras no público'],
-    temporary_failure: ['Recovery pending retry', 'Recuperación pendiente de reintento'],
+    temporary_failure: ['Recovery will be retried', 'Volveremos a intentar la recuperación'],
   }
   const [en, es] = labels[status] ?? ['Recovery status unavailable', 'Estado de recuperación no disponible']
   return copy(lang, en, es)
@@ -128,14 +140,14 @@ function ClanTrackingStatus({ snapshot, lang, tag }: ViewProps & { tag: string }
   return <div className="profile-tracking" role="group" aria-label={t('Tracking status', 'Estado de seguimiento')}>
     <strong>{label}</strong>
     <Info label={t('About tracking and recovery', 'Sobre el seguimiento y la recuperación')}>
-      {trackingState === 'ACTIVE' ? t('The clan is included in scheduled collection.', 'El clan está incluido en la recopilación programada.')
-        : suspended || trackingState === 'INACTIVE'
-          ? t('The clan is not currently included in scheduled collection.', 'El clan no está incluido actualmente en la recopilación programada.')
-          : t('This snapshot does not confirm the clan’s tracking status.', 'Esta instantánea no confirma el estado de seguimiento del clan.')}
-      {' '}{status ? recoveryLabel(lang, status) : t('No recovery status in this snapshot.', 'Esta instantánea no incluye un estado de recuperación.')}
-      {row.value?.months_from && <> · {row.value.months_from}{row.value.months_to && ` → ${row.value.months_to}`}</>}.
-      {' '}{t('Recovery covers recent months only. Use Request tracking at the bottom of the page to request a review.',
-        'La recuperación cubre solo meses recientes. Usa Solicitar seguimiento al pie de página para pedir una revisión.')}
+      {trackingState === 'ACTIVE' ? t('We collect this clan’s wars regularly.', 'Recopilamos las guerras de este clan con regularidad.')
+        : suspended ? t('War collection is paused for this clan.', 'La recopilación de guerras de este clan está en pausa.')
+          : trackingState === 'INACTIVE' ? t('We are not collecting wars for this clan.', 'Por ahora no recopilamos guerras de este clan.')
+            : t('We can’t confirm whether this clan is being tracked.', 'No podemos confirmar si este clan está en seguimiento.')}
+      {status && <span className="block mt-2">{t('Recovery:', 'Recuperación:')} {recoveryLabel(lang, status)}
+        {row.value?.months_from && <> · {row.value.months_from}{row.value.months_to && ` → ${row.value.months_to}`}</>}.</span>}
+      <span className="block mt-2">{t('To request a review, use “Request tracking” at the bottom of the page.',
+        'Para pedir una revisión, pulsa «Solicitar seguimiento» al pie de página.')}</span>
     </Info>
   </div>
 }
@@ -283,7 +295,8 @@ function ProfileView({ snapshot, lang, kind, tag }: ViewProps & { kind: Kind; ta
       <p className="muted"><span className="sr-only" data-testid="profile-id">{data[0]}</span>
         {typeof th === 'number' && <> · {kind === 'player' ? t('Town Hall', 'Ayuntamiento') : t('Level', 'Nivel')} {th}</>}
         {!!months.length && <> · {t('Latest observed month', 'Último mes observado')}: {seasonLabel(lang, months[0])}</>}</p></div>
-      <div className="profile-actions"><Favorite lang={lang} entry={{ kind, tag, name: displayName }} compact />
+      <div className="profile-actions">
+        <div className="profile-tools"><Favorite lang={lang} entry={{ kind, tag, name: displayName }} compact />
         <Link className="icon-action" to={kind === 'clan' ? '/clanes' : '/jugadores'} aria-label={findLabel} data-label={findLabel}>
           <Icon name="search" /></Link>
         <Share lang={lang} compact selection={{ pestana: view, temporada: (isRoster ? rosterMonth : month) || 'historico',
@@ -293,7 +306,7 @@ function ProfileView({ snapshot, lang, kind, tag }: ViewProps & { kind: Kind; ta
           ronda: view === 'cwl' ? roundFilter : '', th_defensa: view === 'defensa' ? defenseTH : '',
           jugadores: '', jugadores_th: isRoster ? rosterTH : '', referencia: filters.get('referencia') ?? '',
           referencia_th: filters.get('referencia_th') ?? '', referencia_defensa: filters.get('referencia_defensa') ?? '',
-          eficacia: filters.get('eficacia') ?? '' }} />
+          eficacia: filters.get('eficacia') ?? '' }} /></div>
         {kind === 'clan' && <ClanTrackingStatus snapshot={snapshot} lang={lang} tag={tag} />}
       </div>
     </section>
