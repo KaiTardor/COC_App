@@ -130,6 +130,7 @@ test('mobile footer submits a pending request after Turnstile without credential
     }, reset() {}, remove() {}}`,
   }))
   const devRequest = 'https://coc-activation-dev.clanreport.workers.dev/request'
+  let submissions = 0
   await page.route(url => url.href === devRequest || url.pathname === '/fixture-clan-request', async route => {
     const origin = route.request().headers().origin
     const headers = origin ? {
@@ -146,7 +147,11 @@ test('mobile footer submits a pending request after Turnstile without credential
       clan_tag: clan, request_type: 'reactivate', contact: 'private@example.test',
       comment: 'Please review', turnstile_token: 'fixture-token',
     })
-    await route.fulfill({ status: 202, headers, json: { status: 'received' } })
+    if (++submissions === 1) {
+      await route.fulfill({ status: 503, headers, json: { error: 'unavailable' } })
+    } else {
+      await route.fulfill({ status: 202, headers, json: { status: 'received' } })
+    }
   })
   await page.goto(url('clan', clan))
   const footer = page.locator('footer')
@@ -171,9 +176,19 @@ test('mobile footer submits a pending request after Turnstile without credential
   await expect(send).toBeDisabled()
   await dialog.getByRole('button', { name: 'Test verification' }).click()
   await send.click()
-  await expect(dialog.getByRole('status')).toContainText('pending approval')
-  await expect(dialog.getByLabel('Contact (optional)')).toHaveValue('')
-  await page.keyboard.press('Escape')
+  await expect(dialog.getByRole('status')).toContainText('Could not send')
+  await expect(dialog.getByLabel('Contact (optional)')).toHaveValue('private@example.test')
+  await dialog.getByRole('button', { name: 'Test verification' }).click()
+  await send.click()
   await expect(dialog).toBeHidden()
+  const received = page.getByRole('dialog', { name: 'Request received' })
+  await expect(received.getByRole('status')).toContainText('pending approval')
+  await expect(received.getByRole('textbox')).toHaveCount(0)
+  const confirm = received.getByRole('button', { name: 'OK', exact: true })
+  await expect(confirm).toBeFocused()
+  await confirm.press('Enter')
+  await expect(received).toBeHidden()
   await expect(trigger).toBeFocused()
+  await trigger.click()
+  await expect(dialog.getByLabel('Contact (optional)')).toHaveValue('')
 })

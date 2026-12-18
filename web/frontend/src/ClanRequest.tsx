@@ -32,14 +32,14 @@ function loadTurnstile() {
   return script
 }
 
-function RequestForm({ lang }: { lang: Lang }) {
+function RequestForm({ lang, onSent }: { lang: Lang; onSent: () => void }) {
   const t = (en: string, es: string) => copy(lang, en, es)
   const host = useRef<HTMLDivElement>(null)
   const widget = useRef<{ api: Turnstile; id: string } | null>(null)
   const [token, setToken] = useState('')
   const [requestTag, setTag] = useState('')
   const [type, setType] = useState('activate')
-  const [state, setState] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle')
+  const [state, setState] = useState<'idle' | 'sending' | 'error'>('idle')
 
   useEffect(() => {
     let active = true
@@ -75,10 +75,9 @@ function RequestForm({ lang }: { lang: Lang }) {
         signal: AbortSignal.timeout(15000),
       })
       if (response.status !== 202) throw new Error('Request not accepted')
-      form.reset()
-      setState('sent')
-    } catch { setState('error') }
-    finally {
+      if (form.isConnected) onSent()
+    } catch {
+      setState('error')
       setToken('')
       if (widget.current) widget.current.api.reset(widget.current.id)
     }
@@ -100,7 +99,6 @@ function RequestForm({ lang }: { lang: Lang }) {
     <div className="flex justify-end">
       <button type="submit" disabled={!token || state === 'sending'}>{t('Send request', 'Enviar solicitud')}</button>
     </div>
-    {state === 'sent' && <p role="status">{t('Request received. It is pending approval.', 'Solicitud recibida. Está pendiente de aprobación.')}</p>}
     {state === 'error' && <p role="status">{t('Could not send the request. Try again later.', 'No se pudo enviar la solicitud. Inténtalo más tarde.')}</p>}
     {(!endpoint || !siteKey) && <p>{t('Requests are unavailable on this site.', 'Las solicitudes no están disponibles en este sitio.')}</p>}
   </form>
@@ -108,8 +106,14 @@ function RequestForm({ lang }: { lang: Lang }) {
 
 export function ClanRequestDialog({ lang }: { lang: Lang }) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const confirmation = useRef<HTMLButtonElement>(null)
   const titleId = useId()
+  const messageId = useId()
   const [open, setOpen] = useState(false)
+  const [sent, setSent] = useState(false)
+  useEffect(() => {
+    if (sent) confirmation.current?.focus()
+  }, [sent])
   const title = copy(lang, 'Request tracking', 'Solicitar seguimiento')
   return <>
     <button type="button" className="subtle" aria-haspopup="dialog" onClick={() => {
@@ -117,13 +121,29 @@ export function ClanRequestDialog({ lang }: { lang: Lang }) {
       setOpen(true)
     }}>{title}</button>
     <dialog ref={dialog} className="panel clan-request-dialog" aria-labelledby={titleId}
-      onClose={() => setOpen(false)}>
-      <div className="panel-heading mb-3">
-        <h2 id={titleId}>{title}</h2>
-        <button type="button" className="subtle" onClick={() => dialog.current?.close()}>
-          {copy(lang, 'Close', 'Cerrar')}</button>
-      </div>
-      {open && <RequestForm lang={lang} />}
+      aria-describedby={sent ? messageId : undefined} onClose={() => {
+        setOpen(false)
+        setSent(false)
+      }}>
+      {sent ? <div className="space-y-3">
+        <h2 id={titleId}>{copy(lang, 'Request received', 'Solicitud recibida')}</h2>
+        <p id={messageId} role="status">{copy(lang, 'Your request is pending approval.',
+          'Tu solicitud está pendiente de aprobación.')}</p>
+        <div className="flex justify-end">
+          <button ref={confirmation} type="button" onClick={() => dialog.current?.close()}>
+            {copy(lang, 'OK', 'Aceptar')}
+          </button>
+        </div>
+      </div> : <>
+        <div className="panel-heading mb-3">
+          <h2 id={titleId}>{title}</h2>
+          <button type="button" className="subtle" onClick={() => dialog.current?.close()}>
+            {copy(lang, 'Close', 'Cerrar')}</button>
+        </div>
+        {open && <RequestForm lang={lang} onSent={() => {
+          if (dialog.current?.open) setSent(true)
+        }} />}
+      </>}
     </dialog>
   </>
 }
