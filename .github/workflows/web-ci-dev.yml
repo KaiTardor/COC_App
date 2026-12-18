@@ -28,6 +28,7 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npx --no-install playwright install --with-deps chromium
+      - run: node --test tests/dev-lifecycle.test.mjs
       - name: Test sidebar navigation and footer request
         env:
           VITE_CLANREQUEST_URL: /fixture-clan-request

@@ -68,6 +68,7 @@ def build_entry():
     )
     rollback_destination = None
     original_release = before
+    verification_source = {}
     if operation == "validate":
         verified = verify_ok and stage and before and before == after
         result = "validated"
@@ -78,6 +79,11 @@ def build_entry():
     elif operation == "observe":
         verified = bool(before) and before == after
         result = "observed"
+    elif operation == "verify":
+        verification_source = read_evidence(base / "verification-source.json") or {}
+        original_release = verification_source.get("rollback_target")
+        verified = verify_ok and stage and before and before == after and unchanged(stage, after)
+        result = "verified_existing"
     elif operation in ("fail-before", "fail-stage"):
         expected_step = {"fail-before": "Gold snapshot download or validation failed",
                          "fail-stage": "Release staging failed"}[operation]
@@ -117,9 +123,16 @@ def build_entry():
             "validated": "Deterministic restaging, integration, and unchanged active release verified",
             "preflight": "Staging and capacity preflight passed; no deployment performed",
             "observed": "Active Worker, hosted manifest and global blob verified",
+            "verified_existing": "Active release tuple, retained data and hosted browser checks verified",
             "rolled_back_restored": "Hosted rollback and restoration verified",
         }.get(result, "Staged release and hosted checks passed"),
         "failure": failed,
+        "deployment_status": "succeeded" if deployment else (
+            "failed" if env("DEPLOY_OUTCOME") == "failure" else "not_performed"
+        ),
+        "verification_status": "failed" if failed and (deployment or operation == "verify") else (
+            "succeeded" if verified else "not_completed"
+        ),
         "expected_failure": expected_failure,
         "result": "failed" if failed else result,
         "active_release": after,
@@ -138,7 +151,8 @@ def build_entry():
     entry["capacity"] = stage.get("capacity")
     entry["raw_bytes"] = stage.get("raw")
     entry["retained_snapshots"] = stage.get("retained", [])
-    entry["rollback_target"] = before
+    entry["rollback_target"] = verification_source.get("rollback_target") if operation == "verify" else before
+    entry["verifies_run_id"] = verification_source.get("run_id")
     entry["rollback_destination"] = rollback_destination
     entry["original_release"] = original_release
     entry["web_published_at"] = (

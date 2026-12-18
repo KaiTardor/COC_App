@@ -64,6 +64,40 @@ def stage_env(base):
 
 
 class WriteRecordTest(unittest.TestCase):
+    def test_browser_failure_does_not_reclassify_a_successful_deployment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / "stage-report.json").write_text(json.dumps(STAGE))
+            (base / "active-before.json").write_text(json.dumps(BEFORE))
+            (base / "active-after.json").write_text(json.dumps(AFTER))
+            env = stage_env(base)
+            env.update(FAILED_STEP="Retained-tab verification failed after deployment", DEPLOY_OUTCOME="success")
+            with mock.patch.dict(os.environ, env, clear=True):
+                entry = write_record.build_entry()
+        self.assertEqual(entry["deployment_status"], "succeeded")
+        self.assertEqual(entry["verification_status"], "failed")
+        self.assertEqual(entry["rollback_target"], BEFORE)
+        self.assertIn("Deployed · verification failed", summary(entry))
+
+    def test_verification_recovers_from_failed_publish_without_deploying(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            for name in ("active-before.json", "active-after.json"):
+                (base / name).write_text(json.dumps(AFTER))
+            (base / "stage-report.json").write_text(json.dumps(STAGE))
+            (base / "verification-source.json").write_text(json.dumps({
+                "run_id": "50391459931", "rollback_target": BEFORE,
+            }))
+            env = stage_env(base)
+            env.update(DEV_OPERATION="verify", WEB_DEPLOYMENT="", DEPLOY_START="", DEPLOY_END="")
+            with mock.patch.dict(os.environ, env, clear=True):
+                entry = write_record.build_entry()
+        self.assertEqual(entry["result"], "verified_existing")
+        self.assertEqual(entry["deployment_status"], "not_performed")
+        self.assertEqual(entry["verification_status"], "succeeded")
+        self.assertEqual(entry["rollback_target"], BEFORE)
+        self.assertEqual(entry["verifies_run_id"], "50391459931")
+
     def test_build_entry_reads_stage_report(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)

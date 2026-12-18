@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright'
+import { openRankings, waitForPublishedSnapshot } from './dev-lifecycle-actions.mjs'
 
 const [origin, previous, next, readyFile] = process.argv.slice(2)
 const snapshot = /^\d{8}T\d{6}Z-[a-f0-9]{8}$/u
@@ -10,7 +11,7 @@ assert(snapshot.test(previous) && snapshot.test(next) && next > previous)
 
 const browser = await chromium.launch({ executablePath: process.env.CLAN_CHROMIUM || undefined })
 try {
-  const page = await browser.newPage()
+  const page = await browser.newPage({ baseURL: origin })
   await page.addInitScript(() => localStorage.setItem('clanreport.locale', 'en'))
   const pointer = async () => (await page.request.get(`${origin}/current.json`)).json()
   assert.equal((await pointer()).snapshot_id, previous)
@@ -27,15 +28,11 @@ try {
   assert((await page.getByTestId('snapshot').textContent()).includes(previous))
   if (readyFile) await writeFile(readyFile, previous)
   console.log(`Browser pinned to ${previous}; waiting for the approved rollout of ${next}`)
-  await page.waitForFunction(async id => {
-    const response = await fetch('/current.json', { cache: 'no-store' })
-    return response.ok && (await response.json()).snapshot_id === id
-  }, next, { polling: 3000, timeout: 15 * 60 * 1000 })
-  await page.getByRole('link', { name: 'Rankings', exact: true }).click()
-  await page.getByLabel('Minimum').waitFor()
+  await waitForPublishedSnapshot(page, next)
+  await openRankings(page)
   assert((await page.getByTestId('snapshot').textContent()).includes(previous))
   assert((await page.request.get(`${origin}/blobs/${oldManifest.ranking.scopes}.json`)).ok())
-  await page.getByRole('button', { name: 'Check for updates' }).click()
+  await page.locator('footer.site-footer').getByRole('button', { name: 'Check for updates', exact: true }).click()
   await page.getByTestId('snapshot').filter({ hasText: next }).waitFor()
   assert.deepEqual(errors, [])
   console.log(`Retained tab survived the rollout and switched from ${previous} to ${next}`)

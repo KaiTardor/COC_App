@@ -22,8 +22,11 @@ on:
       operation:
         description: DEV operation (rollback-restore authorizes both version switches)
         type: choice
-        options: [validate, publish, no-op, fail-before, fail-stage, rollback-restore]
+        options: [validate, publish, verify, no-op, fail-before, fail-stage, rollback-restore]
         default: validate
+      verification_run:
+        description: Existing DEV publish run ID to verify, required for verify
+        default: ''
       watch_browser:
         description: Keep a browser tab open during a publish to a newer snapshot
         type: boolean
@@ -48,7 +51,7 @@ concurrency:
 
 jobs:
   publish:
-    if: github.ref == 'refs/heads/experiment/web-serving-poc' || github.ref == 'refs/heads/feat/recovery-status-dev'
+    if: inputs.operation != 'verify' && (github.ref == 'refs/heads/experiment/web-serving-poc' || github.ref == 'refs/heads/feat/recovery-status-dev')
     runs-on: ubuntu-latest
     environment: cloudflare-dev
     timeout-minutes: 60
@@ -248,9 +251,15 @@ jobs:
             sleep 2
           done
           test -f "$BASE_ROOT/browser-ready"
+          kill -0 "$browser"
           python -m web.ci.live_dev "$BASE_ROOT/active-checked.json" --before "$ACTIVE_RELEASE"
+          kill -0 "$browser"
           bash web/ci/deploy_dev.sh
-          wait "$browser"
+          if wait "$browser"; then
+            echo "browser_transition=succeeded" >> "$GITHUB_OUTPUT"
+          else
+            echo "browser_transition=failed" >> "$GITHUB_OUTPUT"
+          fi
       - name: Verify the hosted DEV release
         id: verify
         if: inputs.operation == 'publish' || inputs.operation == 'no-op'
@@ -258,11 +267,18 @@ jobs:
           SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
         run: bash web/ci/verify_dev.sh
       - name: Run hosted browser checks
+        id: hosted
         if: inputs.operation == 'publish' && inputs.watch_browser
         env:
           CLAN_LAB_URL: https://clanreport-web-dev.clanreport.workers.dev
         run: |
           npm test --prefix web/frontend -- hosted.spec.ts --output "$BASE_ROOT/playwright-hosted"
+      - name: Require retained-tab verification
+        id: browser_transition
+        if: always() && steps.deploy.outputs.browser_transition != ''
+        env:
+          TRANSITION: ${{ steps.deploy.outputs.browser_transition }}
+        run: test "$TRANSITION" = succeeded
       - name: Exercise actual DEV rollback and restoration
         id: rollback
         if: inputs.operation == 'rollback-restore'
@@ -287,12 +303,13 @@ jobs:
         if: always()
         env:
           WEB_DEPLOYMENT: ${{ steps.deploy.outputs.web_deployment }}
+          DEPLOY_OUTCOME: ${{ steps.deploy.outcome }}
           VERIFY_OK: ${{ steps.verify.outputs.VERIFY_OK || steps.integration.outputs.VERIFY_OK }}
           EXPECTED_FAILURE: ${{ steps.download.outputs.expected_failure || steps.stage.outputs.expected_failure }}
           SKIP_UNCHANGED: ${{ steps.compare.outputs.unchanged }}
           REQUESTED_SOURCE: ${{ inputs.operation == 'fail-before' && '20991231T235959Z-00000000' || inputs.source }}
           SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
-          FAILED_STEP: ${{ steps.lightweight.outcome == 'failure' && 'Lightweight test suites failed' || steps.before.outcome == 'failure' && 'Rollback target capture failed' || steps.snapshot.outcome == 'failure' && 'Snapshot resolution failed' || steps.download.outcome == 'failure' && 'Gold snapshot download or validation failed' || steps.stage.outcome == 'failure' && 'Release staging failed' || steps.integration.outcome == 'failure' && 'Validation or deterministic restaging failed' || steps.compare.outcome == 'failure' && 'Active release comparison failed' || steps.deploy.outcome == 'failure' && 'Deployment or browser transition failed' || steps.verify.outcome == 'failure' && 'Hosted verification failed' || steps.rollback.outcome == 'failure' && 'DEV rollback or restoration failed' || steps.after.outcome == 'failure' && 'Active release observation failed' || job.status != 'success' && 'Publication did not complete' || '' }}
+          FAILED_STEP: ${{ steps.lightweight.outcome == 'failure' && 'Lightweight test suites failed' || steps.before.outcome == 'failure' && 'Rollback target capture failed' || steps.snapshot.outcome == 'failure' && 'Snapshot resolution failed' || steps.download.outcome == 'failure' && 'Gold snapshot download or validation failed' || steps.stage.outcome == 'failure' && 'Release staging failed' || steps.integration.outcome == 'failure' && 'Validation or deterministic restaging failed' || steps.compare.outcome == 'failure' && 'Active release comparison failed' || steps.deploy.outcome == 'failure' && 'Deployment step failed' || steps.verify.outcome == 'failure' && 'Hosted verification failed' || steps.hosted.outcome == 'failure' && 'Hosted browser checks failed' || steps.browser_transition.outcome == 'failure' && 'Retained-tab verification failed after deployment' || steps.rollback.outcome == 'failure' && 'DEV rollback or restoration failed' || steps.after.outcome == 'failure' && 'Active release observation failed' || job.status != 'success' && 'Publication did not complete' || '' }}
         run: |
           export RECORD_PATH="$RUNNER_TEMP/publication-record.json"
           echo "PUBLICATION_RECORD=$RECORD_PATH" >> "$GITHUB_ENV"
@@ -339,3 +356,69 @@ jobs:
               df -h "$RUNNER_TEMP"
               ;;
           esac
+
+  verify:
+    if: inputs.operation == 'verify' && (github.ref == 'refs/heads/experiment/web-serving-poc' || github.ref == 'refs/heads/feat/recovery-status-dev')
+    runs-on: ubuntu-latest
+    environment: cloudflare-dev
+    timeout-minutes: 15
+    env:
+      DEV_OPERATION: verify
+      BASE_ROOT: ${{ runner.temp }}/dev-verification
+      PUBLICATION_RECORD: ${{ runner.temp }}/dev-verification/publication-record.json
+      WRANGLER_SEND_METRICS: 'false'
+      WRANGLER_HIDE_BANNER: 'true'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12.16"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "22.23.5"
+      - name: Verify the existing release against publication evidence
+        id: verify
+        env:
+          TARGET: ${{ inputs.environment }}
+          PUBLISH_RUN: ${{ inputs.verification_run }}
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          python -m pip install -r web/ci/requirements.txt
+          python -m web.ops check-env "$TARGET" --catalog dev_coc --worker clanreport-web-dev
+          [[ "$PUBLISH_RUN" =~ ^[0-9]+$ ]]
+          gh run download "$PUBLISH_RUN" --repo "$GITHUB_REPOSITORY" -n dev-evidence -D "$BASE_ROOT/source"
+          python -m web.ci.verify_dev_release --run-id "$PUBLISH_RUN" \
+            --evidence "$BASE_ROOT/source" --out "$BASE_ROOT"
+      - name: Run hosted browser checks without deployment
+        id: hosted
+        env:
+          CLAN_LAB_URL: https://clanreport-web-dev.clanreport.workers.dev
+        working-directory: web/frontend
+        run: |
+          npm ci
+          npx --no-install playwright install --with-deps chromium
+          npm test -- hosted.spec.ts --trace retain-on-failure --output "$BASE_ROOT/playwright-hosted"
+      - name: Record verification separately from publication
+        if: always()
+        env:
+          RECORD_PATH: ${{ env.PUBLICATION_RECORD }}
+          VERIFY_OK: ${{ steps.verify.outcome == 'success' && steps.hosted.outcome == 'success' }}
+          FAILED_STEP: ${{ steps.verify.outcome != 'success' && 'Existing DEV release verification failed' || steps.hosted.outcome != 'success' && 'Hosted browser checks failed' || '' }}
+        run: python -m web.ci.write_record
+      - name: Publish operational summary
+        if: always()
+        run: python -m web.ci.summarize | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Preserve verification evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dev-verification
+          retention-days: 14
+          path: |
+            ${{ env.PUBLICATION_RECORD }}
+            ${{ env.BASE_ROOT }}/active-*.json
+            ${{ env.BASE_ROOT }}/playwright-hosted
