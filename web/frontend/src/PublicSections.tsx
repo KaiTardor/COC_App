@@ -4,7 +4,10 @@ import neutralShield from '../../../app/static/neutral-shield.svg'
 import { group, ratio, selectRows, sum } from './analytics'
 import type { Row } from './data'
 import { Distribution, Matrix, Plot } from './plots'
-import { allowed, badgeUrl, Cards, column, copy, DataTable, divisionLabel, Empty, entityUrl, fmt, preferredSeason, seasonLabel, Select, Share, Status,
+import { LeagueAnalysis } from './LeagueAnalysis'
+import type { LeagueAnalytics } from './LeagueAnalysis'
+import { rateColumn } from './WarResults'
+import { allowed, attackUseColumn, badgeUrl, Cards, column, copy, DataTable, divisionLabel, Empty, entityUrl, Filters, fmt, Info, preferredSeason, seasonLabel, Select, Share, Status,
   useResource, useSelection } from './ui'
 import type { ViewProps } from './ui'
 
@@ -55,23 +58,23 @@ export function Coverage({ snapshot, lang }: ViewProps) {
     } else filters.update({ temporada: category, ...(format ? { modalidad: format } : {}) })
   }
   return <>
-    <h1 className="hero panel">{t('Data coverage', 'Cobertura de datos')}</h1>
-    <p className="muted">{t('The history reflects recovered observations, not the entire game.',
-      'El histórico refleja observaciones recuperadas, no a todo Clash of Clans.')}</p>
+    <div className="hero panel panel-heading"><h1>{t('Data coverage', 'Cobertura de datos')}</h1>
+      <Info label={t('About coverage', 'Acerca de la cobertura')}>{t('These are recovered observations, not the entire game. Differences by format reflect collection, not how common each format is.',
+        'Son observaciones recuperadas, no todo el juego. Las diferencias entre modalidades reflejan la recopilación, no su frecuencia real.')}</Info></div>
     <Cards values={[[t('Clans', 'Clanes'), fmt(lang, global.clans)], [t('Players', 'Jugadores'), fmt(lang, global.players)],
       [t('Catalog wars', 'Guerras del catálogo'), fmt(lang, global.total_wars)], [t('Catalog attacks', 'Ataques del catálogo'), fmt(lang, global.attacks)]]} />
     <p>{months.length} {t('months observed', 'meses observados')}</p>
-    <section className="panel grid grid-cols-2 items-end gap-3 md:grid-cols-4">
+    <Filters lang={lang} onReset={() => filters.reset()} info={`${seasonLabel(lang, month)} · ${mode === 'cwl' ? 'CWL'
+      : mode === 'normal' ? t('Normal wars', 'Guerras normales') : t('All formats', 'Todas las modalidades')}`}
+      chips={attackerTH && defenderTH && <button type="button" className="active-selection mt-2"
+        aria-label={`${t('Clear selection', 'Quitar selección')}: TH ${attackerTH} → TH ${defenderTH}`}
+        onClick={() => filters.update({ ataque: '', defensa: '' })}>TH {attackerTH} → TH {defenderTH} <span aria-hidden="true">×</span></button>}>
       <Select label={t('Season', 'Temporada')} value={month} options={['', ...months].map(value => [value, seasonLabel(lang, value)])}
         onChange={value => filters.update({ temporada: value })} />
       <Select label={t('War format', 'Modalidad')} value={mode} options={[['', t('All', 'Todas')], ['cwl', 'CWL'], ['normal', t('Normal wars', 'Guerras normales')]]}
         onChange={value => filters.update({ modalidad: value })} />
-      <button className="subtle" onClick={() => filters.reset()}>{t('Reset filters', 'Restablecer filtros')}</button>
-      <Share lang={lang} selection={{ temporada: month, modalidad: mode, ataque: attackerTH, defensa: defenderTH }} />
-      {attackerTH && defenderTH && <button type="button" className="active-selection"
-        aria-label={`${t('Clear selection', 'Quitar selección')}: TH ${attackerTH} → TH ${defenderTH}`}
-        onClick={() => filters.update({ ataque: '', defensa: '' })}>TH {attackerTH} → TH {defenderTH} <span aria-hidden="true">×</span></button>}
-    </section>
+      <Share lang={lang} compact selection={{ temporada: month, modalidad: mode, ataque: attackerTH, defensa: defenderTH }} />
+    </Filters>
     <Cards values={[[t('Observed wars', 'Guerras observadas'), fmt(lang, month ? sum(wars, 'wars') ?? 0
       : mode === 'cwl' ? global.cwl_wars : mode === 'normal' ? global.normal_wars : global.total_wars)],
       [t('Attacks with detail', 'Ataques con detalle'), fmt(lang, sum(attacks, 'attacks') ?? 0)]]} />
@@ -81,13 +84,11 @@ export function Coverage({ snapshot, lang }: ViewProps) {
       <Plot lang={lang} title={t('Recorded attacks', 'Ataques registrados')} rows={allAttacks} x="month" y="attacks" split="war_type" kind="bar"
         selected={{ category: month || undefined, seriesKey: mode || undefined }} onSelect={selectMonthFormat} />
     </div>
-    <p className="muted">{t('Differences between formats reflect how observations were collected, not their frequency in the game.',
-      'La diferencia entre modalidades refleja cómo se recopilaron los datos, no su frecuencia en todo el juego.')}</p>
     {mode !== 'cwl' && (!normal.length ? <Empty lang={lang} message={t('No normal wars observed for this selection.',
       'No hay guerras normales observadas para la selección.')} /> : <>
-      <p>{fmt(lang, sum(normal, 'with_attacks'))} / {fmt(lang, sum(normal, 'wars'))} {t('normal wars have individual attack records; captures may be partial.',
-        'guerras normales tienen ataques individuales; las capturas pueden ser parciales.')}</p>
       <DataTable lang={lang} title={t('Normal war capture coverage', 'Cobertura de captura de guerras normales')}
+        info={t('Coverage refers to wars observed in this dataset. Partial captures are possible.',
+          'La cobertura se refiere a guerras observadas en los datos. Puede haber capturas parciales.')}
         rows={normal} columns={[c('season', 'Season', 'Temporada'), c('wars', 'Wars', 'Guerras'),
           c('with_attacks', 'With attacks', 'Con ataques'), c('with_players', 'With participants', 'Con participantes'),
           c('collective_only', 'Collective only', 'Solo resultados de clan')]} />
@@ -122,29 +123,36 @@ export function Leagues({ snapshot, lang }: ViewProps) {
   const months = useResource(signal => snapshot.view<string[]>('league-months', null, signal), [snapshot])
   const month = allowed(filters.get('temporada')?.slice(0, 7) ?? null, months.value ?? [], preferredSeason(months.value ?? []))
   const data = useResource(signal => month ? snapshot.view<League>('leagues', month, signal) : Promise.resolve(undefined), [snapshot, month])
-  const divisions = data.value?.divisions ?? []
+  const divisions = (data.value?.divisions ?? []).map(row => ({ ...row, division_id: String(row.division_id) }))
   const byDivision = filters.get('pestana') === 'divisiones'
+  const analytics = useResource(signal => byDivision ? snapshot.view<LeagueAnalytics>('league-analytics', null, signal)
+    : Promise.resolve(undefined), [snapshot, byDivision])
   const division = allowed(filters.get('division'), ['', ...divisions.map(row => row.division_id)])
   const roundFilter = /^\d+$/u.test(filters.get('ronda') ?? '') ? filters.get('ronda')! : ''
   const rounds = data.value?.rounds[division] ?? []
   const selectedDivision = divisions.find(row => row.division_id === division)
   return <>
-    <h1 className="hero panel identity-cwl">{t('CWL Leagues', 'Ligas CWL')}</h1>
+    <div className="hero panel panel-heading identity-cwl"><h1>{t('CWL Leagues', 'Ligas CWL')}</h1>
+      <Info label={t('Partial league coverage', 'Cobertura parcial de ligas')}>{t('This sample contains observed clans, wars and participants. It does not represent the whole league.',
+        'La muestra contiene clanes, guerras y participantes observados. No representa a toda la liga.')}</Info></div>
     {!months.identity || months.error ? <Status lang={lang} error={months.error} retry={months.retry} /> :
       !month ? <Empty lang={lang} /> : <>
-        <section className="panel grid grid-cols-2 items-end gap-3 md:grid-cols-4">
+        <nav className="section-tabs" aria-label={t('CWL sections', 'Secciones de CWL')}>
+          <button aria-pressed={!byDivision} onClick={() => filters.update({ pestana: 'resumen' })}>{t('Overview', 'Resumen')}</button>
+          <button aria-pressed={byDivision} onClick={() => filters.update({ pestana: 'divisiones' })}>{t('Divisions', 'Divisiones')}</button>
+        </nav>
+        <Filters lang={lang} onReset={() => filters.reset({ pestana: byDivision ? 'divisiones' : 'resumen' })}
+          info={`${seasonLabel(lang, month)} · ${selectedDivision ? divisionLabel(lang, selectedDivision.division_name) : t('All divisions', 'Todas las divisiones')}`}
+          chips={byDivision && roundFilter && <button type="button" className="active-selection mt-2"
+            aria-label={`${t('Clear selection', 'Quitar selección')}: ${t('Round', 'Ronda')} ${roundFilter}`}
+            onClick={() => filters.update({ ronda: '' })}>{t('Round', 'Ronda')} {roundFilter} <span aria-hidden="true">×</span></button>}>
           <Select label={t('Season', 'Temporada')} value={month} options={(months.value ?? []).map(v => [v, seasonLabel(lang, v)])}
-            onChange={value => filters.update({ temporada: value, division: '' })} />
-          <Select label={t('View', 'Vista')} value={byDivision ? 'divisiones' : 'resumen'}
-            options={[['resumen', t('Season overview', 'Resumen de temporada')], ['divisiones', t('Divisions', 'Divisiones')]]}
-            onChange={value => filters.update({ pestana: value })} />
+            onChange={value => filters.update({ temporada: value, ronda: '' })} />
           {byDivision && <Select label={t('Division', 'División')} value={division} onChange={value => filters.update({ division: value })}
             options={[['', t('All', 'Todas')], ...divisions.map(row => [row.division_id, divisionLabel(lang, row.division_name)] as [string, string])]} />}
-          <Share lang={lang} selection={{ temporada: month, division, ronda: roundFilter, pestana: byDivision ? 'divisiones' : 'resumen' }} />
-          {roundFilter && <button type="button" className="active-selection"
-            aria-label={`${t('Clear selection', 'Quitar selección')}: ${t('Round', 'Ronda')} ${roundFilter}`}
-            onClick={() => filters.update({ ronda: '' })}>{t('Round', 'Ronda')} {roundFilter} <span aria-hidden="true">×</span></button>}
-        </section>
+          <Share lang={lang} compact selection={{ temporada: month, division, ronda: roundFilter, pestana: byDivision ? 'divisiones' : 'resumen',
+            metrica: filters.get('metrica') ?? '', ataque: filters.get('ataque') ?? '', defensa: filters.get('defensa') ?? '' }} />
+        </Filters>
         {!data.value ? <Status lang={lang} error={data.error} retry={data.retry} /> : !byDivision ? <>
           <Cards values={[[t('Observed groups', 'Grupos observados'), fmt(lang, sum(data.value.coverage, 'groups'))],
             [t('Recorded clans', 'Clanes registrados'), fmt(lang, data.value.summary.clans)],
@@ -158,10 +166,8 @@ export function Leagues({ snapshot, lang }: ViewProps) {
                if (match) filters.update({ division: division === match.division_id ? '' : match.division_id })
              }} />
           <DataTable lang={lang} title={t('Division coverage', 'Cobertura por división')}
-            rows={division ? data.value.coverage.filter(row => String(row.division_id) === division) : data.value.coverage}
+            rows={selectedDivision ? data.value.coverage.filter(row => row.division_name === selectedDivision.division_name) : data.value.coverage}
             columns={[c('division_name', 'Division', 'División'), c('wars', 'Wars', 'Guerras'), c('groups', 'Groups', 'Grupos')]} />
-           <p className="muted">{t('The sample is from selected clans; it does not represent the whole league.',
-             'La muestra procede de una selección de clanes y no representa a toda la liga.')}</p>
            <button className="subtle" onClick={() => filters.update({ pestana: 'divisiones', temporada: month })}>
              {t('See division details', 'Ver detalle por división')}</button>
         </> : <>
@@ -176,10 +182,15 @@ export function Leagues({ snapshot, lang }: ViewProps) {
               onSelect={selection => { if (selection.category) filters.update({ ronda: roundFilter === selection.category ? '' : selection.category }) }} />
           </div>
           <DataTable lang={lang} title={t('CWL round performance', 'Rendimiento por ronda de CWL')}
-            rows={roundFilter ? rounds.filter(row => String(row.round_number) === roundFilter) : rounds} compact
+            rows={roundFilter ? rounds.filter(row => String(row.round_number) === roundFilter) : rounds} compact fixed
+            info={t('Stars and triples use scored attacks. Use divides used by available attacks. The CSV retains the scored denominator.',
+              'Estrellas y triples usan ataques puntuados. El uso divide ataques usados entre disponibles. El CSV conserva el denominador puntuado.')}
             columns={[c('round_number', 'Round', 'Ronda'), c('avg_stars', 'Stars per attack', 'Estrellas por ataque'),
-              c('triples', 'Triples (%)', 'Triples (%)'), c('sample', 'Scored attacks', 'Ataques puntuados'),
-              c('used', 'Used', 'Usados'), c('available', 'Available', 'Disponibles'), c('usage', 'Usage (%)', 'Uso (%)')]} />
+              rateColumn(lang, 'triples', 'Triple %', '% triples', 'sample'), { ...c('sample', 'Scored attacks', 'Ataques puntuados'), hidden: true },
+              attackUseColumn(lang), rateColumn(lang, 'usage', 'Use %', '% uso', 'available')]} />
+          {analytics.value ? <LeagueAnalysis lang={lang} month={month} division={division} data={analytics.value} filters={filters} />
+            : !analytics.identity || analytics.error ? <Status lang={lang} error={analytics.error} retry={analytics.retry} />
+              : <Empty lang={lang} message={t('Division analytics are unavailable in this snapshot.', 'Este snapshot no incluye el análisis por división.')} />}
         </>}
       </>}
   </>

@@ -9,7 +9,7 @@ import type { Lang } from './ui'
 
 use([BarChart, LineChart, AriaComponent, GridComponent, LegendComponent, TooltipComponent, SVGRenderer])
 
-export type Series = { name: string; key?: string; color?: string; points: [string, number | null][] }
+export type Series = { name: string; key?: string; color?: string; points: [string, number | null, string?][] }
 export type ChartSelection = { category?: string; seriesKey?: string; seriesName?: string }
 export default function Chart({ lang, label, series, kind = 'line', stacked = false, percentage, selected, onSelect }: {
   lang: Lang; label: string; series: Series[]; kind?: 'line' | 'bar'; stacked?: boolean; percentage?: boolean
@@ -18,7 +18,8 @@ export default function Chart({ lang, label, series, kind = 'line', stacked = fa
   const element = useRef<HTMLDivElement>(null)
   const axis = [...new Set(series.flatMap(group => group.points.map(point => point[0])))].sort(
     (a, b) => a.localeCompare(b, undefined, { numeric: true }))
-  const values = series.map(group => new Map(group.points))
+  const values = series.map(group => new Map(group.points.map(([key, value]) => [key, value])))
+  const details = series.map(group => new Map(group.points.map(([key, , text]) => [key, text])))
   const totals = stacked ? axis.map(key => values.reduce((total, group) => total + (group.get(key) ?? 0), 0)) : []
   const display = (value: number | null, index?: number) => {
     if (percentage) return percent(lang, value)
@@ -26,7 +27,8 @@ export default function Chart({ lang, label, series, kind = 'line', stacked = fa
     const total = index === undefined ? 0 : totals[index]
     return value !== null && total ? `${count} (${percent(lang, 100 * value / total)})` : count
   }
-  const matches = (category: string, key: string) => Boolean(selected &&
+  const activeSelection = Boolean(selected?.category || selected?.seriesKey)
+  const matches = (category: string, key: string) => Boolean(activeSelection && selected &&
     (!selected.category || category === selected.category) && (!selected.seriesKey || key === selected.seriesKey))
   useEffect(() => {
     const node = element.current!
@@ -49,10 +51,15 @@ export default function Chart({ lang, label, series, kind = 'line', stacked = fa
         const groupKey = group.key ?? group.name
         const seriesDimmed = Boolean(selected?.seriesKey && groupKey !== selected.seriesKey)
         return { name: group.name, type: kind, stack: stacked ? 'observations' : undefined,
+          tooltip: { valueFormatter: (value: unknown, index: number) => {
+            const text = display(typeof value === 'number' ? value : null, index)
+            const sample = details[i].get(axis[index])
+            return sample && typeof value === 'number' ? `${text} · ${sample}` : text
+          } },
           barMaxWidth: 44,
           data: axis.map(key => {
             const value = values[i].get(key) ?? null
-            if (!selected || value === null) return value
+            if (!activeSelection || value === null) return value
             return { value, itemStyle: { opacity: matches(key, groupKey) ? 1 : 0.25 } }
           }),
           itemStyle: { color: group.color ?? ['#f58a3a', '#7ca9d3', '#f5c27a', '#b6a1d8'][i % 4],
@@ -72,7 +79,7 @@ export default function Chart({ lang, label, series, kind = 'line', stacked = fa
   }, [lang, label, series, kind, stacked, percentage, selected, onSelect])
   return <figure>
     <div ref={element} className="h-52 w-full" role="img" aria-label={label} />
-    <details className="muted text-sm">
+    <details className="muted text-sm chart-keyboard">
       <summary className="cursor-pointer">{copy(lang, 'Chart data', 'Datos del gráfico')}</summary>
       <div className="mt-2 overflow-auto">
         <table className="w-full chart-data">
@@ -83,7 +90,8 @@ export default function Chart({ lang, label, series, kind = 'line', stacked = fa
             {series.map((group, i) => {
               const value = values[i].get(category) ?? null
               const key = group.key ?? group.name
-              const text = display(value, index)
+              const sample = details[i].get(category)
+              const text = sample && value !== null ? `${display(value, index)} · ${sample}` : display(value, index)
               return <td key={key}>{onSelect && value !== null ? <button type="button" className="chart-value"
                 aria-label={`${category} · ${group.name}: ${text}`} aria-pressed={matches(category, key)}
                 onClick={() => onSelect({ category, seriesKey: key, seriesName: group.name })}>{text}</button> : text}</td>

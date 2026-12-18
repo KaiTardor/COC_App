@@ -34,11 +34,11 @@ test('clan tabs, scoped historical rows, roster and matchup filters', async ({ p
   await expect(page.getByLabel('Season')).toHaveValue('')
 })
 
-test('player attack, defense, weighted benchmarks and lazy individual history', async ({ page }) => {
+test('player attack, defense, weighted benchmarks and individual history', async ({ page }) => {
   const player = data.profiles.player
   await page.goto(`/jugadores?tag=${encodeURIComponent(player.tag)}&pestana=ataque`)
-  await expect(page.getByLabel('Observed attacker TH')).toBeEnabled()
-  await expect(page.getByRole('heading', { name: 'Attack matchups', exact: true })).toBeVisible()
+  await expect(page.getByRole('combobox', { name: 'Attacker TH', exact: true })).toBeEnabled()
+  await expect(page.getByRole('heading', { name: 'Performance by opposing Town Hall', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Defense', exact: true }).click()
   await expect(page.getByText('Attacks received', { exact: true }).first()).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Defense history', exact: true })).toBeVisible()
@@ -46,15 +46,14 @@ test('player attack, defense, weighted benchmarks and lazy individual history', 
   await expect(page.getByRole('heading', { name: 'Weighted peer benchmark', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'History', exact: true }).click()
   await expect(page.getByRole('table', { name: 'Historical clans' }).getByRole('link').first()).toBeVisible()
-  await page.getByRole('button', { name: 'Captured individual attacks', exact: true }).click()
-  await expect(page.getByRole('table', { name: 'Captured individual attacks' })).toBeVisible()
+  await expect(page.getByRole('table', { name: 'Attack history' })).toBeVisible()
 })
 
 test('league coverage, division rounds, legacy group link and unofficial label', async ({ page }) => {
   const entry = data.groups[0]
   await page.goto('/cwl')
   await expect(page.getByRole('table', { name: 'Division coverage' })).toBeVisible()
-  await page.getByRole('combobox', { name: 'View', exact: true }).selectOption('divisiones')
+  await page.getByRole('button', { name: 'Divisions', exact: true }).click()
   await expect(page.getByRole('table', { name: 'CWL round performance' })).toBeVisible()
   await page.goto(`/clanes?tag=${encodeURIComponent(entry.clan)}&pestana=cwl&temporada=${entry.month.slice(0, 7)}&grupo=${entry.id}`)
   await expect(page).toHaveURL(new RegExp(`/cwl/grupo/${entry.id}`))

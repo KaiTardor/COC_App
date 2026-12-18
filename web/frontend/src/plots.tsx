@@ -1,7 +1,7 @@
 import { lazy, Suspense } from 'react'
 import { group, number } from './analytics'
 import type { Row } from './data'
-import { Empty, Status, fmt, copy, divisionLabel, percent } from './ui'
+import { Empty, Status, fmt, copy, divisionLabel, Info } from './ui'
 import type { Lang } from './ui'
 
 const Chart = lazy(() => import('./Chart'))
@@ -9,10 +9,11 @@ const categoryColors: Record<string, string> = { cwl: '#f58a3a', normal: '#7ca9d
 
 export type PlotSelection = { category?: string; seriesKey?: string }
 
-export function Plot({ lang, title, rows, x, y, split, kind, stacked, percentage, selected, onSelect }: {
+export function Plot({ lang, title, rows, x, y, split, kind, stacked, percentage, selected, onSelect, detail }: {
   lang: Lang; title: string; rows: Row[]; x: string; y: string; split?: string;
   kind?: 'line' | 'bar'; stacked?: boolean; percentage?: boolean; selected?: PlotSelection
   onSelect?: (selection: PlotSelection & { seriesName?: string }) => void
+  detail?: (row: Row) => string
 }) {
   if (!rows.some(row => number(row[y]) !== null)) return <section className="panel"><h2>{title}</h2><Empty lang={lang} /></section>
   const labels = split ? [...new Set(rows.map(row => String(row[split] ?? '—')))] : [title]
@@ -24,7 +25,7 @@ export function Plot({ lang, title, rows, x, y, split, kind, stacked, percentage
     color: categoryColors[name],
     points: rows.filter(row => !split || String(row[split] ?? '—') === name).map(
        row => [x === 'division_name' ? divisionLabel(lang, String(row[x] ?? '—')) : String(row[x] ?? '—'),
-         number(row[y])] as [string, number | null]),
+         number(row[y]), detail?.(row)] as [string, number | null, string?]),
   }))
   return <section className="panel"><h2>{title}</h2><Suspense fallback={<Status lang={lang} />}>
     <Chart lang={lang} label={title} series={series} kind={kind} stacked={stacked} percentage={percentage} selected={selected} onSelect={onSelect} />
@@ -41,7 +42,10 @@ export function Matrix({ rows, lang, metric, sample, selected, onSelect }: {
   const max = Math.max(1, ...rows.map(row => number(row[metric]) ?? 0))
   const grid = new Map(rows.map(row => [`${row.attacker_th}/${row.defender_th}`, row]))
   const title = copy(lang, 'Town Hall matchup matrix', 'Matriz de cruces de ayuntamiento')
-  return <section className="panel space-y-3"><h2>{title}</h2>
+  return <section className="panel space-y-3"><div className="panel-heading"><h2>{title}</h2>
+    <Info label={copy(lang, 'About the matchup matrix', 'Acerca de la matriz de cruces')}>{copy(lang,
+      'Rows are the recorded attacker Town Hall; columns are the defender Town Hall. The cell uses the chosen metric, and n is its eligible attack sample.',
+      'Las filas son el TH atacante registrado y las columnas el TH defensor. La celda muestra la métrica elegida y n es su muestra de ataques elegibles.')}</Info></div>
     <div className="overflow-auto"><table className="w-full text-center"><caption className="sr-only">{title}</caption>
       <thead><tr><th scope="col">TH ↘</th>{defenders.map(th => <th key={th} scope="col">{th}</th>)}</tr></thead>
       <tbody>{attackers.map(at => <tr key={at}><th scope="row">{at}</th>{defenders.map(df => {
@@ -70,25 +74,4 @@ export function Distribution({ lang, rows }: { lang: Lang; rows: Row[] }) {
   })))
   return <Plot lang={lang} title={copy(lang, 'Star distribution', 'Distribución de estrellas')}
     rows={counts} x="stars" y="attacks" split="war_type" kind="bar" />
-}
-
-export function FormatComparison({ lang, rows, sample, threshold }: {
-  lang: Lang; rows: Row[]; sample: string; threshold: number
-}) {
-  return <section className="format-comparison" aria-label={copy(lang, 'War-format comparison', 'Comparación por modalidad')}>
-    {['cwl', 'normal'].map(mode => {
-      const row = rows.find(item => item.war_type === mode)
-      const value = row ? number(row.rate) : null
-      const label = mode === 'cwl' ? 'CWL' : copy(lang, 'Normal wars', 'Guerras normales')
-      return <div key={mode} className={`format-row format-${mode}`}>
-        <div><strong>{label}</strong> · {percent(lang, value)}
-          {!row ? <p className="muted">{copy(lang, 'No observations in this format.', 'Sin observaciones en esta modalidad.')}</p>
-            : <p className="muted">{copy(lang, 'Sample', 'Muestra')}: {fmt(lang, number(row[sample]))}</p>}</div>
-        {value === null ? <span className="format-missing" /> : <meter aria-label={label} min={0} max={100} value={value} />}
-      </div>
-    })}
-    {rows.length === 2 && rows.some(row => number(row[sample]) !== null && Number(row[sample]) < threshold) &&
-      <p className="muted">{copy(lang, 'One format has a small sample; the difference is descriptive.',
-        'Una modalidad tiene una muestra pequeña; la diferencia es descriptiva.')}</p>}
-  </section>
 }

@@ -2,7 +2,7 @@ import { clanSummary, group, number, ratio, selectRows } from './analytics'
 import type { Row } from './data'
 import { Plot } from './plots'
 import type { PlotSelection } from './plots'
-import { Cards, column, copy, DataTable, fmt, percent } from './ui'
+import { Cards, column, copy, DataTable, fmt, Info, percent } from './ui'
 import type { Column, Lang } from './ui'
 
 export function ResultRates({ lang, stats }: { lang: Lang; stats: ReturnType<typeof clanSummary> }) {
@@ -18,29 +18,34 @@ export function ResultRates({ lang, stats }: { lang: Lang; stats: ReturnType<typ
     t('Draws ÷ known results.', 'Empates ÷ resultados conocidos.'),
     t('(Wins + draws) ÷ known results.', '(Victorias + empates) ÷ resultados conocidos.'),
   ]
-  return <section className="panel" aria-label={t('Result rates', 'Tasas de resultados')}>
+  return <section className="panel result-rate-panel" aria-label={t('Result rates', 'Tasas de resultados')}>
+    <div className="result-rate-info"><Info label={t('About result rates', 'Acerca de las tasas de resultados')}>
+      {denominator}: {fmt(lang, stats.sample)}.
+      {definitions.map((definition, i) => <span className="block" key={definition}>{definition}
+        {stats.sample > 0 && ` ${fmt(lang, metrics[i][2])} / ${fmt(lang, stats.sample)}.`}</span>)}
+      {t('Unknown results are excluded.', 'Se excluyen los resultados desconocidos.')}
+    </Info></div>
     <dl className="result-rates">{metrics.map(([label, rate, count], i) => <div key={label}>
       <dt className="muted" title={definitions[i]}>{label}</dt>
-      <dd>{percent(lang, rate)}{stats.sample > 0 && <small className="muted block">{fmt(lang, count)} / {fmt(lang, stats.sample)}</small>}</dd>
+      <dd title={stats.sample ? `${fmt(lang, count)} / ${fmt(lang, stats.sample)}` : undefined}>{percent(lang, rate)}</dd>
     </div>)}</dl>
-    <details className="mt-2 text-sm"><summary>{denominator}: {fmt(lang, stats.sample)} · {t('Definitions', 'Definiciones')}</summary>
-      <ul className="mt-2 muted">{definitions.map((definition, i) => <li key={definition}>{metrics[i][0]}: {definition}</li>)}</ul>
-      <p className="muted">{t('Unknown results are excluded from all three rates.', 'Los resultados desconocidos se excluyen de las tres tasas.')}</p>
-    </details>
   </section>
 }
 
-export function resultTimeline(rows: Row[], earliest: string | undefined, latest: string | undefined) {
-  const byMonth = new Map(group(rows, ['month'], clanSummary).map(row => [row.month, row]))
+export function calendarRows(rows: Row[], earliest: string | undefined, latest: string | undefined) {
+  const byMonth = new Map(rows.map(row => [row.month, row]))
   if (!earliest || !latest) return []
   const timeline: Row[] = []
   const date = new Date(`${earliest}-01T00:00:00Z`)
   for (let month = earliest; month <= latest; month = date.toISOString().slice(0, 7)) {
-    const observed = byMonth.get(month)
-    timeline.push(observed?.sample ? observed : { ...observed, month, wins: null, ties: null, losses: null })
+    timeline.push(byMonth.get(month) ?? { month })
     date.setUTCMonth(date.getUTCMonth() + 1)
   }
   return timeline
+}
+export function resultTimeline(rows: Row[], earliest: string | undefined, latest: string | undefined) {
+  return calendarRows(group(rows, ['month'], clanSummary), earliest, latest)
+    .map(row => row.sample ? row : { ...row, wins: null, ties: null, losses: null })
 }
 
 export function ResultBalance({ lang, title, rows, selected, onSelect }: {
@@ -53,20 +58,27 @@ export function ResultBalance({ lang, title, rows, selected, onSelect }: {
     selected={selected} onSelect={onSelect} />
 }
 
-export function rateColumn(lang: Lang, key: string, en: string, es: string): Column {
-  return { ...column(key, en, es, lang), render: row => percent(lang, number(row[key])),
+export function rateColumn(lang: Lang, key: string, en: string, es: string, sample?: string): Column {
+  return { ...column(key, en, es, lang), render: row => {
+    const value = percent(lang, number(row[key]))
+    if (!sample || number(row[sample]) === null) return value
+    const detail = `${copy(lang, 'Sample', 'Muestra')}: ${fmt(lang, number(row[sample]))}`
+    return <span tabIndex={0} className="sample-value" title={detail} aria-label={`${value} · ${detail}`}>{value}
+      <span className="sample-detail" aria-hidden="true">{detail}</span></span>
+  },
     exportValue: row => number(row[key]) === null ? null : Number(Number(row[key]).toFixed(2)) }
 }
 
-export function resultColumns(lang: Lang, period = true): Column[] {
+export function resultColumns(lang: Lang, period = true, compact = false): Column[] {
   const c = (key: string, en: string, es: string) => column(key, en, es, lang)
   return [
     ...(period ? [c('month', 'Season', 'Temporada')] : [c('war_type', 'War format', 'Modalidad')]),
-    c('wars', 'Observed wars', 'Guerras observadas'), c('sample', 'Known results', 'Resultados conocidos'),
+    { ...c('wars', 'Observed wars', 'Guerras observadas'), hidden: compact },
+    { ...c('sample', 'Known results', 'Resultados conocidos'), hidden: compact },
     c('wins', 'Wins', 'Victorias'), c('ties', 'Draws', 'Empates'), c('losses', 'Losses', 'Derrotas'),
-    rateColumn(lang, 'rate', 'Win rate (%)', 'Tasa de victorias (%)'),
-    rateColumn(lang, 'drawRate', 'Draw rate (%)', 'Tasa de empates (%)'),
-    rateColumn(lang, 'unbeaten', 'Unbeaten rate (%)', 'Tasa de imbatibilidad (%)'),
+    rateColumn(lang, 'rate', 'Win %', '% victorias', compact ? 'sample' : undefined),
+    rateColumn(lang, 'drawRate', 'Draw %', '% empates', compact ? 'sample' : undefined),
+    rateColumn(lang, 'unbeaten', 'Unbeaten %', '% imbatibilidad', compact ? 'sample' : undefined),
   ]
 }
 
@@ -86,8 +98,7 @@ export function NormalResults({ lang, stats, month, timeline, captures, resultSe
   const samples = selectRows(timeline, month, '').map(row => ({ ...captureByMonth.get(row.month), ...row }))
   return <>
     <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-      <Cards values={[[t('Observed normal wars', 'Guerras normales observadas'), fmt(lang, stats.wars)],
-        [t('Wars with a known result', 'Guerras con resultado conocido'), fmt(lang, stats.sample)]]} />
+      <Cards values={[[t('Observed normal wars', 'Guerras normales observadas'), fmt(lang, stats.wars)]]} />
       <ResultRates lang={lang} stats={stats} />
     </div>
     <div className="grid gap-4 lg:grid-cols-2">
@@ -107,12 +118,11 @@ export function NormalResults({ lang, stats, month, timeline, captures, resultSe
             value: capture ? ratio(number(capture[field]), number(capture.wars), 100) : null }))]
         })} x="month" y="value" split="measure" percentage selected={selected} onSelect={onMonth} />
     </div>
-    <p className="muted text-sm">{t(
-      'Coverage is measured within observed wars only. Individual attack and participant records may be partial. A dash means no data; zero is a measured value.',
-      'La cobertura se mide solo en las guerras observadas. Los datos de ataques individuales y participantes pueden ser parciales. Un guion indica que no hay datos; cero es un valor observado.')}</p>
     <details className="panel"><summary>{sample}</summary>
-      <DataTable lang={lang} title={sample} rows={samples} compact columns={[
-        ...resultColumns(lang), ...coverage.map(({ field, title }) => ({ key: field, title })),
+      <DataTable lang={lang} heading={false} title={sample} rows={samples} compact info={t(
+        'Coverage is measured within observed wars only. Attack and participant records can be partial. A dash means unavailable; zero is measured. The CSV includes all sample counts.',
+        'La cobertura se mide solo en guerras observadas. Ataques y participantes pueden ser parciales. Un guion indica que no hay datos; cero es un valor observado. El CSV conserva los recuentos.')} columns={[
+        ...resultColumns(lang, true, true), ...coverage.map(({ field, title }) => ({ key: field, title })),
       ]} />
     </details>
   </>

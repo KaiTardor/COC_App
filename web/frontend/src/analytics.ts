@@ -69,6 +69,14 @@ export function attackStats(rows: Row[]) {
     rate: ratio(triples, sample, 100), destruction: ratio(sum(rows, 'destruction_sum'), measured) }
 }
 
+export function defenseStats(rows: Row[]) {
+  const sample = sum(rows, 'scored')
+  const measured = sum(rows, 'measured')
+  return { attacks: sum(rows, 'attacks'), sample, measured,
+    average: ratio(sum(rows, 'stars_sum'), sample), rate: ratio(sum(rows, 'triples'), sample, 100),
+    destruction: ratio(sum(rows, 'destruction_sum'), measured),
+  }
+}
 export function roster(rows: Row[]) {
   return group(rows, ['tag', 'player', 'observed_th'], members => {
     const stars = sum(members, 'stars')
@@ -76,11 +84,12 @@ export function roster(rows: Row[]) {
     return { stars, sample, avg_stars: ratio(stars, sample), triple_rate: ratio(sum(members, 'triples'), sample, 100),
       participations: sum(members, 'participations'),
       used: sum(members, 'attacks_used'), available: sum(members, 'attacks_available'),
+      usage: ratio(sum(members, 'eligible_used'), sum(members, 'eligible_available'), 100),
       destruction: ratio(sum(members, 'destruction_sum'), sum(members, 'measured')) }
   }).sort((a, b) => Number(a.stars === null) - Number(b.stars === null)
     || Number(b.stars) - Number(a.stars) || Number(a.sample === null) - Number(b.sample === null)
     || Number(b.sample) - Number(a.sample) || (String(a.tag) < String(b.tag) ? -1 : String(a.tag) > String(b.tag) ? 1 : 0)
-  ).slice(0, 100)
+  )
 }
 
 export function benchmark(rows: Row[]) {

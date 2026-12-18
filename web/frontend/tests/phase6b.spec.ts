@@ -26,9 +26,8 @@ test('normal-war unbeaten rate and roster destruction use their full denominator
   }])
 })
 
-// Optional chart-geometry probe: it depends on SVG pixel geometry, and the selected
-// bar moves when the legend hides the other series. It is not part of mandatory
-// publication validation; set CLAN_VISUAL_CHARTS=1 to run it.
+// Optional chart-geometry probe: it depends on SVG layout and is not part of
+// mandatory publication validation. Set CLAN_VISUAL_CHARTS=1 to run it.
 for (const [mode, viewport] of [['desktop', { width: 1440, height: 900 }], ['mobile', { width: 390, height: 844 }]] as const) {
   test(`chart legends clear the axis and a coverage bar cross-filters · ${mode}`, async ({ page }) => {
     test.skip(!process.env.CLAN_VISUAL_CHARTS, 'Optional chart geometry probe; set CLAN_VISUAL_CHARTS=1')
@@ -52,8 +51,7 @@ for (const [mode, viewport] of [['desktop', { width: 1440, height: 900 }], ['mob
 
     await page.goto('/estadisticas')
     // Bars sit inside their category band; the tick label marks the band center.
-    // After a selection the legend hides the other series and the bar recenters, so
-    // coordinates must be recomputed for the requested month and series every time.
+    // Recompute coordinates after chart updates rather than reusing pixel positions.
     const barPoint = async (month: string, fill = '#f58a3a') => {
       const figure = page.locator('figure').first()
       await figure.scrollIntoViewIfNeeded()
@@ -109,22 +107,25 @@ test('dedicated normal view ignores stale modality and uses result denominators'
     .format(value / known.length) : '—'
   await page.goto(`/clanes?tag=${encodeURIComponent(oracle.profiles.clan.tag)}&pestana=normal&modalidad=cwl`)
   await expect(page.getByLabel('War format')).toHaveCount(0)
-  await expect(page.getByText(/Scope:.*Normal wars only/u)).toBeVisible()
+  await page.getByRole('button', { name: 'Filter scope' }).hover()
+  await expect(page.getByRole('tooltip', { name: /Normal wars only/u })).toBeVisible()
   await expect(page.getByText('With own attacks', { exact: true })).toHaveCount(0)
   await expect(page.getByText('With participants', { exact: true })).toHaveCount(0)
   const card = (label: string) => page.getByText(label, { exact: true }).locator('..').locator('dd')
   await expect(card('Observed normal wars')).toHaveText(new Intl.NumberFormat('en').format(normal.length))
-  await expect(card('Wars with a known result')).toHaveText(new Intl.NumberFormat('en').format(known.length))
+  await page.getByRole('button', { name: 'About result rates' }).hover()
+  await expect(page.getByRole('tooltip').filter({ hasText: 'Wars with a known result' }))
+    .toContainText(new Intl.NumberFormat('en').format(known.length))
   await expect(card('Win rate')).toContainText(percent(wins))
   await expect(card('Draw rate')).toContainText(percent(ties))
   await expect(card('Unbeaten rate')).toContainText(percent(wins + ties))
-  const history = page.getByRole('table', { name: 'War history' })
-  await expect(history.locator('tbody tr').first().locator('td').nth(1)).toHaveText('Normal wars')
+  const history = page.getByRole('table', { name: 'Normal war history' })
+  await expect(history.getByRole('columnheader', { name: 'War format' })).toHaveCount(0)
 })
 
 test('CWL roster season, Town Hall, sorting and search remain shareable', async ({ page }) => {
   await page.goto(`/clanes?tag=${encodeURIComponent(oracle.profiles.clan.tag)}&pestana=jugadores&jugadores=cwl`)
-  const season = page.getByLabel('CWL season')
+  const season = page.getByRole('combobox', { name: 'Season', exact: true })
   await expect(season).toBeVisible()
   const seasonValues = await season.locator('option').evaluateAll(options => options.map(option => (option as HTMLOptionElement).value))
   const chosenSeason = seasonValues.find(value => value) ?? ''
@@ -136,14 +137,14 @@ test('CWL roster season, Town Hall, sorting and search remain shareable', async 
   await expect(page).toHaveURL(/jugadores=cwl/u)
   const table = page.getByRole('table', { name: 'Clan player performance' })
   await expect(table).toBeVisible()
-  for (const heading of ['Participations', 'Attacks used / available', 'Average destruction (%)']) {
+  for (const heading of ['Participations', 'Used / available', 'Average destruction (%)']) {
     await expect(table.getByRole('columnheader', { name: heading })).toBeVisible()
   }
   if (chosenTH) {
     const levels = await table.locator('tbody tr td:nth-child(3)').allTextContents()
     expect(levels.every(value => value === chosenTH)).toBe(true)
   }
-  const values = async () => (await table.locator('tbody tr td:nth-child(10)').allTextContents())
+  const values = async () => (await table.locator('tbody tr td:last-child').allTextContents())
     .map(value => value === '—' ? null : Number(value.replace(',', ''))).filter(value => value !== null) as number[]
   const destruction = table.getByRole('columnheader', { name: 'Average destruction (%)' }).getByRole('button')
   await destruction.click()
@@ -160,12 +161,10 @@ test('table search visibility follows the row-count threshold and works on long 
   await page.locator('summary').filter({ hasText: /^Season samples$/u }).click()
   const seasonTable = page.getByRole('table', { name: 'Season samples' })
   await expect(seasonTable).toBeVisible()
-  // The app shows a table search box at TABLE_SEARCH_MIN_ROWS (13) rows. Derive the
-  // expectation from the rendered rows instead of assuming this clan's history is short.
-  // (With pagination the body shows at most 25 rows, which still classifies >= 13 correctly.)
-  const renderedRows = await seasonTable.locator('tbody tr').count()
-  await expect(seasonTable.locator('xpath=ancestor::section[1]').getByRole('searchbox'))
-    .toHaveCount(renderedRows >= 13 ? 1 : 0)
+  const seasonPanel = seasonTable.locator('xpath=ancestor::section[1]')
+  const range = (await seasonPanel.locator('.pagination span').allTextContents())[0] ?? ''
+  const total = Number(range.split(' of ').at(-1)?.replaceAll(',', ''))
+  await expect(seasonPanel.getByRole('searchbox')).toHaveCount(total >= 13 ? 1 : 0)
   await expect(seasonTable.locator('xpath=ancestor::section[1]').getByRole('button', { name: 'CSV' })).toBeVisible()
 
   const entry = oracle.rankings.find(({ filter, rows }) => filter.kind === 'player' && filter.mode === 'cwl' && rows.length > 20)
@@ -173,7 +172,7 @@ test('table search visibility follows the row-count threshold and works on long 
   await page.goto('/rankings?' + new URLSearchParams({ ...filters, season: month, minimum: String(minimum) }))
   await expect(page.getByPlaceholder('Search player')).toBeVisible()
   await page.getByPlaceholder('Search player').fill(entry!.rows[0].tag as string)
-  await expect(page.getByRole('table', { name: 'Top 100' }).locator('tbody tr')).toHaveCount(1)
+  await expect(page.getByRole('table', { name: 'Ranking results' }).locator('tbody tr')).toHaveCount(1)
 })
 
 test('Town Hall matrix selection is toggleable and updates matchup detail', async ({ page }) => {
@@ -202,12 +201,12 @@ test('result and round selections restore from shareable URLs without changing s
   await page.goto(`/clanes?tag=${tag}&pestana=cwl&ronda=${chosen.round_number}&resultado=${chosen.result}`)
   await expect(page.getByRole('button', { name: new RegExp(`Clear selection: Result: ${resultLabel}`, 'u') })).toBeVisible()
   await expect(page.getByRole('button', { name: new RegExp(`Clear selection: Round: ${chosen.round_number}`, 'u') })).toBeVisible()
-  const history = page.getByRole('table', { name: 'War history' })
+  const history = page.getByRole('table', { name: 'CWL war history' })
   await expect(history).toBeVisible()
-  await expect(history.locator('tbody tr td:nth-child(2)').first()).toHaveText('CWL')
-  await expect(history.locator('tbody tr td:nth-child(3)').first()).toHaveText(String(chosen.round_number))
-  const results = await history.locator('tbody tr td:nth-child(5)').allTextContents()
+  await expect(history.getByRole('columnheader', { name: 'War format' })).toHaveCount(0)
+  await expect(history.locator('tbody tr td:nth-child(2)').first()).toHaveText(String(chosen.round_number))
+  const results = await history.locator('tbody tr td:nth-child(4)').allTextContents()
   expect(results.every(value => value === resultLabel)).toBe(true)
-  const rounds = page.getByRole('table', { name: 'Round samples' })
+  const rounds = page.getByRole('table', { name: 'CWL round performance' })
   await expect(rounds.locator('tbody tr')).toHaveCount(1)
 })

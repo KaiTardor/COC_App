@@ -82,7 +82,7 @@ export async function connect(signal?: AbortSignal): Promise<Snapshot> {
   return new Snapshot(manifest)
 }
 
-export function rankCandidates(kind: Kind, metric: string, minimum: number, fields: string[], candidates: Cell[][]): Row[] {
+export function rankCandidates(kind: Kind, metric: string, minimum: number, fields: string[], candidates: Cell[][], limit = 100): Row[] {
   const value = kind === 'player' ? metric : metric === 'wins' ? 'win_rate' : 'usage'
   const sample = kind === 'player' ? 'sample' : metric === 'wins' ? 'wars_with_result' : 'wars_with_attacks'
   const tag = kind === 'player' ? 'tag' : 'clan_tag'
@@ -94,7 +94,7 @@ export function rankCandidates(kind: Kind, metric: string, minimum: number, fiel
       (String(a[tag]) < String(b[tag]) ? -1 : String(a[tag]) > String(b[tag]) ? 1 : 0)
   })
   let position = 0
-  return sorted.slice(0, 100).map((row, i) => {
+  return sorted.slice(0, limit).map((row, i) => {
     if (i === 0 || row[value] !== sorted[i - 1][value]) position = i + 1
     return { ...row, position, sample: row[sample] }
   })
@@ -310,7 +310,7 @@ export class Snapshot {
     }).map(row => row.pair)
   }
 
-  async ranking(filter: RankFilter, signal?: AbortSignal) {
+  async ranking(filter: RankFilter, signal?: AbortSignal, limit = 100) {
     const layout = this.manifest.ranking[filter.kind]
     const fields = this.manifest.ranking_fields[filter.kind]
     const minimum = filter.minimum
@@ -329,6 +329,6 @@ export class Snapshot {
       return records(['position', 'sample', ...fields], variants[selected] ?? [])
     }
     const block = await this.adaptive<Record<string, Cell[][]>>(layout.cold, await keyHash(key), signal)
-    return rankCandidates(filter.kind, filter.metric, minimum, fields, block ? own(block, key) ?? [] : [])
+    return rankCandidates(filter.kind, filter.metric, minimum, fields, block ? own(block, key) ?? [] : [], limit)
   }
 }
