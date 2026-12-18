@@ -240,6 +240,25 @@ class WriteRecordTest(unittest.TestCase):
         self.assertEqual(entry["result"], "failed")
         self.assertEqual(entry["failure"], "Publication evidence incomplete or active release did not match")
 
+    def test_post_deploy_tuple_mismatch_is_classified_explicitly(self):
+        # Run 50233594560: the deployment succeeded and hosted verification
+        # passed, but the observation still saw the previous snapshot.
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / "stage-report.json").write_text(json.dumps(STAGE))
+            (base / "active-before.json").write_text(json.dumps(BEFORE))
+            stale = {**AFTER, "snapshot_id": "20261217T191131Z-023278c1",
+                     "manifest_sha256": "9" * 64}
+            (base / "active-after.json").write_text(json.dumps(stale))
+            with mock.patch.dict(os.environ, stage_env(base), clear=True):
+                entry = write_record.build_entry()
+        self.assertEqual(entry["result"], "failed")
+        self.assertTrue(entry["failure"].startswith("Post-deployment verification mismatch"))
+        self.assertIn("snapshot_id", entry["failure"])
+        self.assertIn("manifest_sha256", entry["failure"])
+        self.assertNotIn("Deployment failed", entry["failure"])
+        self.assertIn("Post-deployment verification mismatch", summary(entry))
+
 
 
 if __name__ == "__main__":

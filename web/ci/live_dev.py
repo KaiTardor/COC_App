@@ -33,6 +33,15 @@ ASSET_REFERENCE = re.compile(
 USER_AGENT = "ClanReport-DEV-Publication/1.0"
 MAX_ATTEMPTS = 3
 
+# After a successful deployment the activated Worker can briefly lead the hosted
+# static assets (run 50233594560 observed the new Worker version and release
+# identity next to the previous snapshot and manifest). Post-deployment
+# observation therefore retries the observation only, with bounded backoff;
+# the deployment itself is never repeated.
+RELEASE_TUPLE = ("web_deployment", "snapshot_id", "manifest_sha256", "release_identity")
+OBSERVE_ATTEMPTS = 6
+OBSERVE_BACKOFF = (5, 10, 20, 30, 30)
+
 
 def fetch(name, *, optional=False, revalidate=False):
     if not PUBLIC.fullmatch(name):
@@ -107,6 +116,72 @@ def observe():
     }
 
 
+def expected_release(stage_report, version=None):
+    """Build the complete expected release tuple for a post-deployment observation."""
+    expected = {
+        "snapshot_id": stage_report["snapshot_id"],
+        "manifest_sha256": stage_report["manifest_sha256"],
+        "release_identity": stage_report["release_identity"],
+    }
+    if version:
+        expected["web_deployment"] = str(UUID(version))
+    return expected
+
+
+def release_mismatch(expected, observed):
+    """Describe every expected tuple field that differs; None when fully consistent."""
+    return ", ".join(
+        f"{field}={observed.get(field)!r} (expected {expected[field]!r})"
+        for field in RELEASE_TUPLE
+        if field in expected and observed.get(field) != expected[field]
+    ) or None
+
+
+def _temporary(error):
+    if isinstance(error, HTTPError):
+        return error.code >= 500
+    return isinstance(error, (ValueError, URLError))
+
+
+def observe_release(expected, *, attempts=OBSERVE_ATTEMPTS, backoff=OBSERVE_BACKOFF, observer=None):
+    """Observe until the complete expected release tuple is consistent.
+
+    Temporary mismatches and transport errors are retried with bounded
+    backoff, but only the observation and verification repeat: the
+    deployment is never redone, and an outdated snapshot stays rejected
+    even when the Worker version or release identity already matches.
+    """
+    observe_once = observer or observe
+    detail = "no observation completed"
+    failure = None
+    for attempt in range(1, attempts + 1):
+        try:
+            observed = observe_once()
+        except (ValueError, URLError) as error:
+            if not _temporary(error):
+                raise
+            detail = f"transient observation failure: {error}"
+            failure = error
+        else:
+            mismatch = release_mismatch(expected, observed)
+            if mismatch is None:
+                if attempt > 1:
+                    print(f"Hosted release consistent on observation {attempt}/{attempts}")
+                return observed
+            detail = f"hosted release mismatch: {mismatch}"
+        if attempt < attempts:
+            delay = backoff[min(attempt - 1, len(backoff) - 1)]
+            print(f"Post-deployment verification mismatch (observation {attempt}/{attempts}): "
+                  f"{detail}; retrying the observation in {delay}s (the deployment is not repeated)")
+            sleep(delay)
+    total = sum(backoff[min(attempt, len(backoff) - 1)] for attempt in range(attempts - 1))
+    raise ValueError(
+        "Post-deployment verification failed: the expected release tuple never became "
+        f"consistent within {attempts} observations (~{total}s): "
+        f"{detail}. The deployment succeeded; only the observation and verification were retried."
+    ) from failure
+
+
 def save_browser_fixture(observed, output, identifier):
     if identifier != observed["snapshot_id"]:
         print("Skipped saved-entry replay: the active release serves a different snapshot")
@@ -178,8 +253,22 @@ if __name__ == "__main__":
     parser.add_argument("--stage-report", type=Path)
     parser.add_argument("--github-output", type=Path)
     parser.add_argument("--verify-global", action="store_true")
+    parser.add_argument("--post-deploy", action="store_true",
+                        help="Require the observed tuple to match --stage-report, retried with bounded backoff")
+    parser.add_argument("--expect-version", help="Also require this active Worker version (implies --post-deploy)")
     args = parser.parse_args()
-    current = observe()
+    if args.expect_version and not args.post_deploy:
+        parser.error("--expect-version requires --post-deploy")
+    if args.post_deploy:
+        if not args.stage_report:
+            parser.error("--post-deploy requires --stage-report")
+        expected = expected_release(load(args.stage_report), args.expect_version)
+        current = observe_release(expected)
+        print("Post-deployment observation matched the complete expected release tuple: "
+              f"worker {current['web_deployment']}, snapshot {current['snapshot_id']}, "
+              f"manifest {current['manifest_sha256']}, identity {current['release_identity']}")
+    else:
+        current = observe()
     if args.before and current != load(args.before):
         raise ValueError("Active release changed since the initial observation")
     if args.verify_global:

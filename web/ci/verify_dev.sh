@@ -26,8 +26,10 @@ for attempt in $(seq 1 12); do
     echo "VERIFY_OK=true" >> "${GITHUB_OUTPUT:-/dev/null}"
     exit 0
   fi
-  echo "Waiting for hosted release (attempt $attempt)"
+  hosted=$(curl -fsS --max-time 15 "$ORIGIN/current.json" 2>/dev/null \
+    | python -c 'import json, sys; print(json.load(sys.stdin).get("snapshot_id"))' 2>/dev/null || echo unreachable)
+  echo "Waiting for hosted release (attempt $attempt): hosted pointer $hosted, expected $SNAPSHOT_ID"
   sleep 10
 done
-echo "Hosted release did not match the stage" >&2
+echo "Post-deployment hosted verification mismatch: assets never matched the staged release after 12 attempts (the deployment itself succeeded; only verification was retried)" >&2
 exit 1
