@@ -25,6 +25,10 @@ test.beforeEach(async ({ page }) => {
       'history/clan': bucket({}), 'history/player': bucket({}), 'history/player_attacks': bucket({}),
     },
     history_fields: { clan: [], player: [], player_attacks: [] },
+    public_views: {
+      'clan-tracking': [bucket({ [clan]: { status: 'ACTIVE' } }), 1],
+      'clan-recovery': [bucket({ [clan]: { status: 'pending', months_from: '2026-09', months_to: '2026-11' } }), 1],
+    },
   })
   await page.addInitScript(() => {
     new MutationObserver(() => { document.documentElement.dataset.environment = 'dev' })
@@ -53,6 +57,20 @@ test('sidebar restores clan and player routes, tabs and seasons independently', 
   await expect(page.getByRole('heading', { name: 'Recovery clan' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Normal wars', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByRole('combobox', { name: 'Season', exact: true })).toHaveValue('2026-11')
+})
+
+test('clan tracking is a compact profile action with recovery details behind Info', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(`${url('clan', clan)}?lang=es`)
+  const actions = page.locator('.profile-hero .profile-actions')
+  const status = actions.getByRole('group', { name: 'Estado de seguimiento' })
+  await expect(status.getByText('En seguimiento', { exact: true })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Seguimiento y recuperación' })).toHaveCount(0)
+  await expect(page.getByText('En cola de recuperación', { exact: false })).not.toBeVisible()
+  await status.getByRole('button', { name: 'Sobre el seguimiento y la recuperación' }).click()
+  await expect(status.getByRole('tooltip')).toContainText('En cola de recuperación')
+  await expect(status.getByRole('tooltip')).toContainText('2026-09 → 2026-11')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 })
 
 test('mobile footer submits a pending request after Turnstile without credentials', async ({ page }) => {
@@ -85,15 +103,24 @@ test('mobile footer submits a pending request after Turnstile without credential
   })
   await page.goto(url('clan', clan))
   const footer = page.locator('footer')
-  await footer.getByText('Clan request / contact').click()
-  await footer.getByLabel('Clan tag').fill(clan)
-  await footer.getByLabel('Request type').selectOption('reactivate')
-  await footer.getByLabel('Contact (optional)').fill('private@example.test')
-  await footer.getByLabel('Comment (optional)').fill('Please review')
-  const send = footer.getByRole('button', { name: 'Send request' })
+  const trigger = footer.getByRole('button', { name: 'Request tracking', exact: true })
+  const actions = footer.getByRole('button', { name: 'Check for updates' }).locator('..')
+  await expect(actions.getByRole('button', { name: 'Request tracking', exact: true })).toBeVisible()
+  const dialog = page.getByRole('dialog', { name: 'Request tracking' })
+  await expect(dialog).toBeHidden()
+  await trigger.click()
+  await expect(dialog).toBeVisible()
+  await dialog.getByLabel('Clan tag').fill(clan)
+  await dialog.getByLabel('Request type').selectOption('reactivate')
+  await dialog.getByLabel('Contact (optional)').fill('private@example.test')
+  await dialog.getByLabel('Comment (optional)').fill('Please review')
+  const send = dialog.getByRole('button', { name: 'Send request' })
   await expect(send).toBeDisabled()
-  await footer.getByRole('button', { name: 'Test verification' }).click()
+  await dialog.getByRole('button', { name: 'Test verification' }).click()
   await send.click()
-  await expect(footer.getByRole('status')).toContainText('pending approval')
-  await expect(footer.getByLabel('Contact (optional)')).toHaveValue('')
+  await expect(dialog.getByRole('status')).toContainText('pending approval')
+  await expect(dialog.getByLabel('Contact (optional)')).toHaveValue('')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await expect(trigger).toBeFocused()
 })

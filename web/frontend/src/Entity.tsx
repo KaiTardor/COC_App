@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react'
-import ClanRequest from './ClanRequest'
 import { Link, Navigate, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import neutralShield from '../../../app/static/neutral-shield.svg'
 import type { ClanHeader, Kind, PlayerHeader, Row } from './data'
@@ -115,25 +114,30 @@ function recoveryLabel(lang: Lang, status: string) {
   return copy(lang, en, es)
 }
 
-function ClanRecoveryStatus({ snapshot, lang, tag }: ViewProps & { tag: string }) {
+function ClanTrackingStatus({ snapshot, lang, tag }: ViewProps & { tag: string }) {
   const t = (en: string, es: string) => copy(lang, en, es)
   const row = useResource(signal => snapshot.view<RecoveryRow>('clan-recovery', tag, signal), [snapshot, tag])
   const tracking = useResource(signal => snapshot.view<{ status: string }>('clan-tracking', tag, signal), [snapshot, tag])
   const status = row.value?.status
-  const active = tracking.value?.status === 'ACTIVE'
-  return <section className="panel space-y-2" aria-label={t('Tracking and recovery', 'Seguimiento y recuperación')}>
-    <h2>{t('Tracking and recovery', 'Seguimiento y recuperación')}</h2>
-    <p><strong>{active ? t('Active tracking', 'Seguimiento activo') : t('Active tracking not confirmed', 'Seguimiento activo no confirmado')}</strong></p>
-    {status ? <p>{recoveryLabel(lang, status)}
-      {row.value?.months_from && <span className="muted"> · {row.value.months_from}
-        {row.value.months_to && ` → ${row.value.months_to}`}</span>}
-    </p> : <p className="muted">{t('No recovery status in this snapshot.', 'Esta instantánea no incluye un estado de recuperación.')}</p>}
-    {status === 'inaccessible' && <p>{t('If the war log is now public, request a review.',
-      'Si el registro de guerras ya es público, solicita una revisión.')}</p>}
-    <p className="muted text-sm">{t('The recovery window covers recent months only; the archive shows all available history.',
-      'La recuperación cubre solo meses recientes; el archivo muestra todo el histórico disponible.')}</p>
-    <ClanRequest lang={lang} tag={tag} initialType={active ? 'review' : status ? 'reactivate' : 'activate'} />
-  </section>
+  const trackingState = tracking.value?.status
+  const suspended = trackingState === 'SUSPENDED' || trackingState === 'PAUSED'
+  const label = trackingState === 'ACTIVE' ? t('Tracked', 'En seguimiento')
+    : suspended ? t('Tracking suspended', 'Seguimiento suspendido')
+      : trackingState === 'INACTIVE' ? t('Not tracked', 'Sin seguimiento')
+        : t('Tracking unconfirmed', 'Seguimiento no confirmado')
+  return <div className="profile-tracking" role="group" aria-label={t('Tracking status', 'Estado de seguimiento')}>
+    <strong>{label}</strong>
+    <Info label={t('About tracking and recovery', 'Sobre el seguimiento y la recuperación')}>
+      {trackingState === 'ACTIVE' ? t('The clan is included in scheduled collection.', 'El clan está incluido en la recopilación programada.')
+        : suspended || trackingState === 'INACTIVE'
+          ? t('The clan is not currently included in scheduled collection.', 'El clan no está incluido actualmente en la recopilación programada.')
+          : t('This snapshot does not confirm the clan’s tracking status.', 'Esta instantánea no confirma el estado de seguimiento del clan.')}
+      {' '}{status ? recoveryLabel(lang, status) : t('No recovery status in this snapshot.', 'Esta instantánea no incluye un estado de recuperación.')}
+      {row.value?.months_from && <> · {row.value.months_from}{row.value.months_to && ` → ${row.value.months_to}`}</>}.
+      {' '}{t('Recovery covers recent months only. Use Request tracking at the bottom of the page to request a review.',
+        'La recuperación cubre solo meses recientes. Usa Solicitar seguimiento al pie de página para pedir una revisión.')}
+    </Info>
+  </div>
 }
 
 function ProfileView({ snapshot, lang, kind, tag }: ViewProps & { kind: Kind; tag: string }) {
@@ -256,7 +260,7 @@ function ProfileView({ snapshot, lang, kind, tag }: ViewProps & { kind: Kind; ta
   const metricField = { triples: 'rate', estrellas: 'average', destruccion: 'destruction', volumen: 'attacks' }[metric]!
   const sampleField = metric === 'volumen' ? 'attacks' : metric === 'destruccion' ? 'measured' : 'sample'
   if (!header.identity || header.error) return <Status lang={lang} error={header.error} retry={header.retry} />
-  if (!data) return <><h1>{t('Missing entity', 'Perfil no encontrado')}</h1>{kind === 'clan' && <ClanRecoveryStatus snapshot={snapshot} lang={lang} tag={tag} />}<Examples snapshot={snapshot} lang={lang} kind={kind} /></>
+  if (!data) return <><h1>{t('Missing entity', 'Perfil no encontrado')}</h1><Examples snapshot={snapshot} lang={lang} kind={kind} /></>
   const displayName = data[1] ?? tag
   const title = kind === 'clan' ? t('Clans', 'Clanes') : t('Players', 'Jugadores')
   const findLabel = kind === 'clan' ? t('Find another clan', 'Buscar otro clan') : t('Find another player', 'Buscar otro jugador')
@@ -289,14 +293,14 @@ function ProfileView({ snapshot, lang, kind, tag }: ViewProps & { kind: Kind; ta
           ronda: view === 'cwl' ? roundFilter : '', th_defensa: view === 'defensa' ? defenseTH : '',
           jugadores: '', jugadores_th: isRoster ? rosterTH : '', referencia: filters.get('referencia') ?? '',
           referencia_th: filters.get('referencia_th') ?? '', referencia_defensa: filters.get('referencia_defensa') ?? '',
-          eficacia: filters.get('eficacia') ?? '' }} /></div>
+          eficacia: filters.get('eficacia') ?? '' }} />
+        {kind === 'clan' && <ClanTrackingStatus snapshot={snapshot} lang={lang} tag={tag} />}
+      </div>
     </section>
-    {!summary && kind === 'clan' && <ClanRecoveryStatus snapshot={snapshot} lang={lang} tag={tag} />}
     {!summary && <Empty lang={lang} message={kind === 'clan'
       ? t('No published normal wars yet. The clan may still have CWL history or be in the recovery queue.',
           'Aún no hay guerras normales publicadas. El clan puede tener historial de CWL o estar en la cola de recuperación.')
       : undefined} />}
-    {summary && kind === 'clan' && <ClanRecoveryStatus snapshot={snapshot} lang={lang} tag={tag} />}
     {summary && <section className={`space-y-5 identity-${kind}`}>
       <nav className="section-tabs" aria-label={t('Profile sections', 'Secciones del perfil')}>
         {tabs[kind].map(([key, en, es]) => <button key={key} aria-pressed={key === view} onClick={() => filters.update({ pestana: key })}>

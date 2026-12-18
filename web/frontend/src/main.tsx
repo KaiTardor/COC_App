@@ -9,7 +9,7 @@ import ranks from '../../../app/static/ranking-bars.svg'
 import logo from '../../../app/static/coc-analytics.svg'
 import fontLicense from '../../../app/static/silkscreen-OFL.txt?url&no-inline'
 import { connect } from './data'
-import ClanRequest from './ClanRequest'
+import { ClanRequestDialog } from './ClanRequest'
 import type { Row } from './data'
 import { badgeUrl, Cards, copy, DataTable, Empty, entityUrl, favorites, fmt, forgetFavorite, LimitedList, linkedColumn, percent,
   readPreference, Status, useRecents, useResource, writePreference } from './ui'
@@ -284,11 +284,13 @@ function App() {
             {new Date(snapshot.date).toLocaleString(lang, { timeZone: 'UTC' })} UTC</time>
             <span className="block" data-testid="snapshot">{snapshot.id} · {t('Snapshot age', 'Antigüedad de los datos')}: {Math.max(0,
               Math.floor((Date.now() - Date.parse(snapshot.date)) / 3_600_000))} h</span></div>
-          <button className="subtle" onClick={connection.retry}>{t('Check for updates', 'Buscar actualizaciones')}</button>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="subtle" onClick={connection.retry}>{t('Check for updates', 'Buscar actualizaciones')}</button>
+            {dev && <ClanRequestDialog lang={lang} />}
+          </div>
           <p className="w-full">{t('ClanReport is an unofficial fan project.', 'ClanReport es un proyecto independiente y no oficial.')}{' '}
             <Link to="/proyecto#aviso-legal">{t('Fan content policy', 'Política de contenido de fans')}</Link>{' · '}
             <a href={fontLicense}>{t('Font license', 'Licencia tipográfica')}</a></p>
-          {dev && <div className="w-full max-w-xl"><ClanRequest lang={lang} /></div>}
         </footer>
       </>}
     </main>

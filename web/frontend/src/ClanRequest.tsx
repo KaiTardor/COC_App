@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { copy } from './ui'
 import type { Lang } from './ui'
@@ -32,13 +32,13 @@ function loadTurnstile() {
   return script
 }
 
-function RequestForm({ lang, tag, initialType }: { lang: Lang; tag?: string; initialType: string }) {
+function RequestForm({ lang }: { lang: Lang }) {
   const t = (en: string, es: string) => copy(lang, en, es)
   const host = useRef<HTMLDivElement>(null)
   const widget = useRef<{ api: Turnstile; id: string } | null>(null)
   const [token, setToken] = useState('')
-  const [requestTag, setTag] = useState(tag ?? '')
-  const [type, setType] = useState(initialType)
+  const [requestTag, setTag] = useState('')
+  const [type, setType] = useState('activate')
   const [state, setState] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle')
 
   useEffect(() => {
@@ -86,7 +86,7 @@ function RequestForm({ lang, tag, initialType }: { lang: Lang; tag?: string; ini
 
   return <form className="space-y-3" onSubmit={submit}>
     <label>{t('Clan tag', 'Etiqueta del clan')}
-      <input value={requestTag} onChange={event => setTag(event.target.value)} readOnly={!!tag}
+      <input value={requestTag} onChange={event => setTag(event.target.value)}
         required pattern="#?[0289PYLQGRJCUV]{3,12}" maxLength={13} autoComplete="off" />
     </label>
     <label>{t('Request type', 'Tipo de solicitud')}<select value={type} onChange={event => setType(event.target.value)}>
@@ -106,11 +106,24 @@ function RequestForm({ lang, tag, initialType }: { lang: Lang; tag?: string; ini
   </form>
 }
 
-export default function ClanRequest({ lang, tag, initialType = 'activate' }: { lang: Lang; tag?: string; initialType?: string }) {
+export function ClanRequestDialog({ lang }: { lang: Lang }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const titleId = useId()
   const [open, setOpen] = useState(false)
-  return <details onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>{tag ? copy(lang, 'Request tracking or review', 'Solicitar seguimiento o revisión')
-      : copy(lang, 'Clan request / contact', 'Solicitud de clan / contacto')}</summary>
-    {open && <RequestForm lang={lang} tag={tag} initialType={initialType} />}
-  </details>
+  const title = copy(lang, 'Request tracking', 'Solicitar seguimiento')
+  return <>
+    <button type="button" className="subtle" aria-haspopup="dialog" onClick={() => {
+      dialog.current?.showModal()
+      setOpen(true)
+    }}>{title}</button>
+    <dialog ref={dialog} className="panel clan-request-dialog" aria-labelledby={titleId}
+      onClose={() => setOpen(false)}>
+      <div className="panel-heading mb-3">
+        <h2 id={titleId}>{title}</h2>
+        <button type="button" className="subtle" onClick={() => dialog.current?.close()}>
+          {copy(lang, 'Close', 'Cerrar')}</button>
+      </div>
+      {open && <RequestForm lang={lang} />}
+    </dialog>
+  </>
 }
