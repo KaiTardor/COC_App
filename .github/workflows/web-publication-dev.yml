@@ -13,6 +13,12 @@ on:
       source:
         description: '"latest" or a pinned snapshot ID'
         default: latest
+      revision:
+        description: Optional full source commit SHA on the selected DEV branch
+        default: ''
+      validated_identity:
+        description: Optional release SHA-256 from a successful validation of the pinned inputs
+        default: ''
       operation:
         description: DEV operation (rollback-restore authorizes both version switches)
         type: choice
@@ -52,6 +58,20 @@ jobs:
       DEV_OPERATION: ${{ inputs.operation }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: ${{ inputs.revision != '' && '0' || '1' }}
+          persist-credentials: false
+      - name: Pin the approved source revision
+        if: inputs.revision != ''
+        env:
+          SOURCE_REVISION: ${{ inputs.revision }}
+        run: |
+          [[ "$SOURCE_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git cat-file -t "$SOURCE_REVISION")" = commit
+          git merge-base --is-ancestor "$SOURCE_REVISION" HEAD
+          git switch --detach "$SOURCE_REVISION"
+          test "$(git rev-parse HEAD)" = "$SOURCE_REVISION"
+          echo "Building source commit $SOURCE_REVISION"
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.12.16"
@@ -186,7 +206,16 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          VALIDATED_IDENTITY: ${{ inputs.validated_identity }}
         run: |
+          python - "$BASE_ROOT/stage-report.json" <<'PY'
+          import json, os, re, sys
+          expected = os.environ["VALIDATED_IDENTITY"]
+          with open(sys.argv[1]) as report:
+              actual = json.load(report)["release_identity"]
+          if expected and (not re.fullmatch(r"[a-f0-9]{64}", expected) or actual != expected):
+              raise SystemExit(f"Staged identity {actual} does not match the approved validation")
+          PY
           python -m web.ci.live_dev "$BASE_ROOT/active-checked.json" --before "$ACTIVE_RELEASE" \
             --stage-report "$BASE_ROOT/stage-report.json" --github-output "$GITHUB_OUTPUT"
       - name: Assert identical release was skipped
@@ -202,6 +231,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
           WATCH_BROWSER: ${{ inputs.watch_browser }}
+          EXPECTED_REF: ${{ github.ref == 'refs/heads/feat/recovery-status-dev' && 'refs/heads/feat/recovery-status-dev' || 'refs/heads/experiment/web-serving-poc' }}
         run: |
           if [[ "$WATCH_BROWSER" != true ]]; then
             bash web/ci/deploy_dev.sh
@@ -227,6 +257,12 @@ jobs:
         env:
           SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
         run: bash web/ci/verify_dev.sh
+      - name: Run hosted browser checks
+        if: inputs.operation == 'publish' && inputs.watch_browser
+        env:
+          CLAN_LAB_URL: https://clanreport-web-dev.clanreport.workers.dev
+        run: |
+          npm test --prefix web/frontend -- hosted.spec.ts --output "$BASE_ROOT/playwright-hosted"
       - name: Exercise actual DEV rollback and restoration
         id: rollback
         if: inputs.operation == 'rollback-restore'
