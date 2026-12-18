@@ -97,11 +97,11 @@ function RequestForm({ lang }: { lang: Lang }) {
     <label>{t('Contact (optional)', 'Contacto (opcional)')}<input name="contact" maxLength={120} /></label>
     <label>{t('Comment (optional)', 'Comentario (opcional)')}<textarea name="comment" maxLength={500} rows={3} /></label>
     <div ref={host} />
-    <button disabled={!token || state === 'sending'}>{t('Send request', 'Enviar solicitud')}</button>
+    <div className="flex justify-end">
+      <button type="submit" disabled={!token || state === 'sending'}>{t('Send request', 'Enviar solicitud')}</button>
+    </div>
     {state === 'sent' && <p role="status">{t('Request received. It is pending approval.', 'Solicitud recibida. Está pendiente de aprobación.')}</p>}
     {state === 'error' && <p role="status">{t('Could not send the request. Try again later.', 'No se pudo enviar la solicitud. Inténtalo más tarde.')}</p>}
-    <p className="muted text-sm">{t('Contact details and comments are private. Do not include passwords.',
-      'El contacto y los comentarios son privados. No incluyas contraseñas.')}</p>
     {(!endpoint || !siteKey) && <p>{t('Requests are unavailable on this site.', 'Las solicitudes no están disponibles en este sitio.')}</p>}
   </form>
 }
