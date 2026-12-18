@@ -243,12 +243,41 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WEB_DEPLOYMENT: ${{ steps.deploy.outputs.web_deployment }}
+          DEPLOY_OUTCOME: ${{ steps.deploy.outcome }}
+          COMPARE_OUTCOME: ${{ steps.compare.outcome }}
         run: |
           checks=()
+          post_deploy=false
           if [[ "$OPERATION" == observe ]]; then
             checks=(--before "$ACTIVE_RELEASE" --verify-global)
           fi
-          python -m web.ci.live_dev "$BASE_ROOT/active-after.json" "${checks[@]}"
+          # After a real deployment, require the complete expected release tuple
+          # (Worker version, snapshot ID, manifest SHA-256, release identity) and
+          # let live_dev retry only the observation with bounded backoff. A failed
+          # comparison or deployment keeps its own classification instead.
+          if [[ ( "$OPERATION" == publish || "$OPERATION" == bootstrap ) \
+              && -s "$BASE_ROOT/stage-report.json" \
+              && "$COMPARE_OUTCOME" != failure && "$DEPLOY_OUTCOME" != failure ]]; then
+            checks+=(--post-deploy --stage-report "$BASE_ROOT/stage-report.json")
+            expected_version="$WEB_DEPLOYMENT"
+            if [[ -z "$expected_version" && -s "$ACTIVE_RELEASE" ]]; then
+              expected_version=$(python -c 'import json, sys; print(json.load(open(sys.argv[1])).get("web_deployment") or "")' "$ACTIVE_RELEASE")
+            fi
+            if [[ -n "$expected_version" ]]; then
+              checks+=(--expect-version "$expected_version")
+            fi
+            post_deploy=true
+          fi
+          if python -m web.ci.live_dev "$BASE_ROOT/active-after.json" "${checks[@]}"; then
+            exit 0
+          fi
+          if [[ "$post_deploy" == true ]]; then
+            echo "::error::Post-deployment verification mismatch: the Cloudflare deployment succeeded, but the hosted release tuple (Worker version, snapshot ID, manifest SHA-256, release identity) did not become consistent within the observation timeout. This is a verification mismatch, not a deployment failure; only the observation was retried."
+          else
+            echo "::error::Active release observation failed."
+          fi
+          exit 1
       - name: Collect operational record
         id: record
         if: always()
@@ -258,7 +287,7 @@ jobs:
           SKIP_UNCHANGED: ${{ steps.compare.outputs.unchanged }}
           REQUESTED_SOURCE: ${{ env.SOURCE_INPUT }}
           SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
-          FAILED_STEP: ${{ steps.before.outcome == 'failure' && 'Active release capture failed' || steps.snapshot.outcome == 'failure' && 'Snapshot resolution failed' || steps.download.outcome == 'failure' && 'Gold snapshot download or validation failed' || steps.stage.outcome == 'failure' && 'Release staging failed' || steps.preflight_checks.outcome == 'failure' && 'Preflight integrity or deterministic restaging failed' || steps.compare.outcome == 'failure' && 'Active release comparison failed' || steps.deploy.outcome == 'failure' && 'Deployment failed' || steps.verify.outcome == 'failure' && 'Hosted verification failed' || steps.rollback.outcome == 'failure' && 'Rollback or restoration failed' || steps.after.outcome == 'failure' && 'Active release observation failed' || job.status != 'success' && 'Publication did not complete' || '' }}
+          FAILED_STEP: ${{ steps.before.outcome == 'failure' && 'Active release capture failed' || steps.snapshot.outcome == 'failure' && 'Snapshot resolution failed' || steps.download.outcome == 'failure' && 'Gold snapshot download or validation failed' || steps.stage.outcome == 'failure' && 'Release staging failed' || steps.preflight_checks.outcome == 'failure' && 'Preflight integrity or deterministic restaging failed' || steps.compare.outcome == 'failure' && 'Active release comparison failed' || steps.deploy.outcome == 'failure' && 'Deployment failed' || steps.verify.outcome == 'failure' && 'Hosted verification failed' || steps.rollback.outcome == 'failure' && 'Rollback or restoration failed' || steps.after.outcome == 'failure' && (env.OPERATION == 'publish' || env.OPERATION == 'bootstrap') && 'Post-deployment verification mismatch' || steps.after.outcome == 'failure' && 'Active release observation failed' || job.status != 'success' && 'Publication did not complete' || '' }}
         run: |
           export RECORD_PATH="$RUNNER_TEMP/publication-record.json"
           echo "PUBLICATION_RECORD=$RECORD_PATH" >> "$GITHUB_ENV"
@@ -268,7 +297,8 @@ jobs:
         run: python -m web.ci.summarize | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Flag routine publication failure
         if: failure() && inputs.operation == 'publish'
-        run: echo "::error::PRO publication failed. Review the operational summary and active release before retrying the same snapshot."
+        run: |
+          echo "::error::PRO publication failed. 'Deployment failed' means the Cloudflare deployment itself failed; 'Post-deployment verification mismatch' means the deployment succeeded but the hosted release never became consistent. Review the operational summary and active release before retrying the same snapshot."
       - name: Preserve lightweight PRO evidence
         if: always() && env.BASE_ROOT != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -26,6 +26,21 @@ def read_evidence(path):
         return None
 
 
+def mismatch_failure(stage, after, verify_ok, expected_version):
+    """Classify a post-deployment verification mismatch distinctly from other gaps."""
+    if not (verify_ok and stage and after):
+        return None
+    fields = [field for field in ("snapshot_id", "manifest_sha256", "release_identity")
+              if after.get(field) != stage.get(field)]
+    if fields:
+        return ("Post-deployment verification mismatch: hosted release tuple does not match "
+                f"the staged release ({', '.join(fields)})")
+    if expected_version and expected_version != after.get("web_deployment"):
+        return ("Post-deployment verification mismatch: active Worker version "
+                f"{after.get('web_deployment')} does not match expected {expected_version}")
+    return None
+
+
 def build_entry():
     base = Path(env("BASE_ROOT", "."))
     stage = read_evidence(base / "stage-report.json") or {}
@@ -82,6 +97,8 @@ def build_entry():
         result = "deployed"
     if not failed and not verified:
         failed = "Publication evidence incomplete or active release did not match"
+        if operation in ("publish", "bootstrap"):
+            failed = mismatch_failure(stage, after, verify_ok, expected_version) or failed
     entry = {
         "environment": env("ENVIRONMENT", "dev"),
         "operation": operation,

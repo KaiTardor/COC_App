@@ -5,13 +5,19 @@ import io
 import json
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError, URLError
 
 from web.ci import live_dev
 
 SNAPSHOT = "20261216T215650Z-83124ce0"
 VERSION = "77fc965b-2845-4b79-b8a2-ded49b6ee8dd"
+# Shapes taken from the failed publication run 50233594560: the deployment
+# activated a new Worker version while the hosted pointer still served the
+# previous snapshot.
+NEW_VERSION = "ae1b8239-455f-4bb6-b87b-b123a22bf3c1"
+OLD_VERSION = "e70d30bf-f5a8-4481-8d7f-ddad26d65bad"
+OLD_SNAPSHOT = "20261217T191131Z-023278c1"
 
 
 class Response(io.BytesIO):
@@ -111,6 +117,65 @@ class ObserveTest(unittest.TestCase):
             observed = live_dev.observe()
         self.assertEqual(observed["web_deployment"], VERSION)
         self.assertEqual(observed["release_identity"], "a" * 64)
+
+
+class PostDeployObservationTest(unittest.TestCase):
+    """Regression for run 50233594560: the Worker activated before the hosted
+    static assets converged, so one observation saw the new Worker version and
+    release identity next to the previous snapshot and manifest."""
+
+    def setUp(self):
+        self.stage = {"snapshot_id": SNAPSHOT, "manifest_sha256": "2" * 64,
+                      "release_identity": "3" * 64}
+        self.expected = live_dev.expected_release(self.stage, NEW_VERSION)
+        self.consistent = {"web_deployment": NEW_VERSION, "snapshot_id": SNAPSHOT,
+                           "manifest_sha256": "2" * 64, "release_identity": "3" * 64}
+        # The Worker already announced the new release identity, but current.json
+        # and the hosted manifest still describe the previous snapshot.
+        self.stale_pointer = {**self.consistent, "snapshot_id": OLD_SNAPSHOT,
+                              "manifest_sha256": "1" * 64}
+
+    def test_new_worker_version_with_old_hosted_pointer_is_rejected(self):
+        observer = Mock(return_value=self.stale_pointer)
+        with patch("web.ci.live_dev.sleep"):
+            with self.assertRaisesRegex(ValueError, "Post-deployment verification") as caught:
+                live_dev.observe_release(self.expected, attempts=3, observer=observer)
+        self.assertEqual(observer.call_count, 3)
+        message = str(caught.exception)
+        self.assertIn(OLD_SNAPSHOT, message)
+        self.assertIn(SNAPSHOT, message)
+        # A matching Worker version and release identity must not mask the
+        # outdated snapshot and manifest.
+        self.assertEqual(self.stale_pointer["web_deployment"],
+                         self.expected["web_deployment"])
+        self.assertEqual(self.stale_pointer["release_identity"],
+                         self.expected["release_identity"])
+
+    def test_eventual_consistency_on_a_subsequent_observation(self):
+        observer = Mock(side_effect=[self.stale_pointer, self.consistent])
+        with patch("web.ci.live_dev.sleep") as backoff:
+            observed = live_dev.observe_release(self.expected, attempts=3, observer=observer)
+        self.assertEqual(observed, self.consistent)
+        self.assertEqual(observer.call_count, 2)
+        backoff.assert_called_once_with(live_dev.OBSERVE_BACKOFF[0])
+
+    def test_persistent_inconsistency_fails_at_the_timeout(self):
+        observer = Mock(return_value=self.stale_pointer)
+        with patch("web.ci.live_dev.sleep") as backoff:
+            with self.assertRaisesRegex(ValueError, "never became consistent") as caught:
+                live_dev.observe_release(self.expected, attempts=4, observer=observer)
+        self.assertEqual(observer.call_count, 4)
+        self.assertEqual(backoff.call_count, 3)
+        message = str(caught.exception)
+        self.assertIn("Post-deployment verification", message)
+        self.assertIn("The deployment succeeded", message)
+
+    def test_release_tuple_requires_the_worker_version(self):
+        observed = {**self.consistent, "web_deployment": OLD_VERSION}
+        mismatch = live_dev.release_mismatch(self.expected, observed)
+        self.assertIsNotNone(mismatch)
+        self.assertIn("web_deployment", mismatch)
+        self.assertIsNone(live_dev.release_mismatch(self.expected, self.consistent))
 
 
 if __name__ == "__main__":
