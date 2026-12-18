@@ -18,10 +18,12 @@ if [ -n "${GITHUB_ENV:-}" ]; then
   trap 'echo "DEPLOY_END=$(date +%s)" >> "$GITHUB_ENV"' EXIT
 fi
 IDENTITY=$(python -c 'import json, sys; print(json.load(open(sys.argv[1]))["release_identity"])' "$BASE_ROOT/stage-report.json")
+SNAPSHOT=$(python -c 'import json, sys; print(json.load(open(sys.argv[1]))["snapshot_id"])' "$BASE_ROOT/stage-report.json")
 [[ "$IDENTITY" =~ ^[0-9a-f]{64}$ ]]
+[[ "$SNAPSHOT" =~ ^[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}$ ]]
 LOG="$BASE_ROOT/wrangler-deploy.log"
 npx --yes wrangler@4.173.1 deploy --config "$CFG" --assets "$DEV_STAGE" --no-autoconfig \
-  --message "${RELEASE_PREFIX}${IDENTITY}" | tee "$LOG"
+  --message "${RELEASE_PREFIX}${IDENTITY}; gold=${SNAPSHOT}" | tee "$LOG"
 VERSION=$(sed -n 's/.*Current Version ID: //p' "$LOG" | tail -1)
 [[ "$VERSION" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] || {
   echo "Wrangler did not report a version ID" >&2
