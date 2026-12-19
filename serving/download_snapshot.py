@@ -28,7 +28,7 @@ EXPECTED_TABLES = {
     "cwl_player_performance", "cwl_round_performance", "player_war_performance",
     "town_hall_matchups", "war_format_comparison",
 }
-DEV_STATUS_TABLES = {"clan_tracking_status", "clan_recovery_status"}
+STATUS_TABLES = {"clan_tracking_status", "clan_recovery_status"}
 
 
 def validate_header(document, catalog=PRO_CATALOG):
@@ -68,9 +68,7 @@ def read_valid_manifest(directory, expected_id, published_at=None, *, catalog=PR
         raise ValueError("El manifiesto no coincide con la publicación solicitada.")
 
     tables = manifest.get("tables")
-    allowed = [EXPECTED_TABLES]
-    if catalog == "dev_coc":
-        allowed.append(EXPECTED_TABLES | DEV_STATUS_TABLES)
+    allowed = (EXPECTED_TABLES, EXPECTED_TABLES | STATUS_TABLES)
     if not isinstance(tables, dict) or set(tables) not in allowed:
         raise ValueError("Conjunto de tablas de Gold no válido para el catálogo.")
 
