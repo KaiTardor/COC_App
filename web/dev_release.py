@@ -30,9 +30,14 @@ FORBIDDEN = re.compile(
     rb"https?://[^/\"'\s]*(?:databricks\.(?:net|com)|coc-activation-[^/\"'\s]+)|"
     rb"dapi[a-f0-9]{32}\b|/Volumes/(?:dev|pro)_coc/)"
 )
-DEV_PUBLIC_REQUEST = re.compile(
-    rb"""(["'`])https://coc-activation-dev\.clanreport\.workers\.dev/request\1"""
-)
+# Only the anonymous public request route of the matching environment may be
+# embedded in its frontend bundles. DEV accepts only the DEV URL and PRO only
+# the PRO URL; the exact path is required (no /activate, /admin/requests,
+# query string or credentials).
+PUBLIC_REQUEST = {
+    "dev": re.compile(rb"""(["'`])https://coc-activation-dev\.clanreport\.workers\.dev/request\1"""),
+    "pro": re.compile(rb"""(["'`])https://coc-activation-pro\.clanreport\.workers\.dev/request\1"""),
+}
 
 
 def capacity(count, limit, warn, critical):
@@ -131,9 +136,11 @@ def validate(stage, expected_ids, *, limit=LIMIT, warn=80, critical=90, environm
         data = path.read_bytes()
         if len(data) > ASSET_LIMIT:
             raise ValueError(f"Asset exceeds 25 MiB: {name}")
-        # Only the anonymous DEV route may be embedded in the frontend.
-        audited = DEV_PUBLIC_REQUEST.sub(b'""', data) if (
-            environment == "dev" and name.startswith("assets/") and name.endswith(".js")
+        # Only the anonymous public route of this environment may be embedded
+        # in the frontend JavaScript; everything else stays audited.
+        exception = PUBLIC_REQUEST.get(environment)
+        audited = exception.sub(b'""', data) if (
+            exception is not None and name.startswith("assets/") and name.endswith(".js")
         ) else data
         if FORBIDDEN.search(audited):
             raise ValueError(f"Possible private configuration or source map: {name}")
