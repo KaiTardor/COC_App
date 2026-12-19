@@ -286,7 +286,7 @@ function App() {
               Math.floor((Date.now() - Date.parse(snapshot.date)) / 3_600_000))} h</span></div>
           <div className="flex flex-wrap gap-2">
             <button type="button" className="subtle" onClick={connection.retry}>{t('Check for updates', 'Buscar actualizaciones')}</button>
-            {dev && <ClanRequestDialog lang={lang} />}
+            <ClanRequestDialog lang={lang} />
           </div>
           <p className="w-full">{t('ClanReport is an unofficial fan project.', 'ClanReport es un proyecto independiente y no oficial.')}{' '}
             <Link to="/proyecto#aviso-legal">{t('Fan content policy', 'Política de contenido de fans')}</Link>{' · '}
