@@ -71,24 +71,49 @@ class DevReleaseTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "outside allowlist"):
             validate(self.root, {SNAPSHOT})
 
-    def test_only_exact_public_request_url_is_allowed_in_dev_javascript(self):
+    def test_only_the_exact_public_request_url_of_each_environment_is_allowed(self):
         js = self.root / "assets" / "index-demo123.js"
-        origin = "https://coc-activation-dev.clanreport.workers.dev"
-        public = f'const endpoint = "{origin}/request";'
-        js.write_text(public, encoding="utf-8")
-        validate(self.root, {SNAPSHOT})
-        for private in (
-            f'"{origin}/activate"',
-            f'"{origin}/admin/requests"',
-            f'"{origin}/request?token=fixture"',
-            '"https://coc-activation-pro.clanreport.workers.dev/request"',
-            '"https://cloud.databricks.com"',
-            'const DATABRICKS_TOKEN = "fixture";',
+        html = self.root / "index.html"
+        for environment, origin, other in (
+            ("dev", "https://coc-activation-dev.clanreport.workers.dev",
+             "https://coc-activation-pro.clanreport.workers.dev"),
+            ("pro", "https://coc-activation-pro.clanreport.workers.dev",
+             "https://coc-activation-dev.clanreport.workers.dev"),
         ):
-            with self.subTest(private=private):
-                js.write_text(f"{public}\n{private}", encoding="utf-8")
-                with self.assertRaisesRegex(ValueError, "Possible private configuration"):
-                    validate(self.root, {SNAPSHOT})
+            html.write_text(
+                f'<html data-environment="{environment}"><script src="/assets/index-demo123.js"></script>',
+                encoding="utf-8",
+            )
+            public = f'const endpoint = "{origin}/request";'
+            js.write_text(public, encoding="utf-8")
+            validate(self.root, {SNAPSHOT}, environment=environment)
+            for private in (
+                f'"{origin}/activate"',
+                f'"{origin}/admin/requests"',
+                f'"{origin}/request?token=fixture"',
+                f'"{origin}/request#token"',
+                f'"{other}/request"',
+                '"https://cloud.databricks.com"',
+                'const DATABRICKS_TOKEN = "fixture";',
+                '//# sourceMappingURL=index-demo123.js.map',
+            ):
+                with self.subTest(environment=environment, private=private):
+                    js.write_text(f"{public}\n{private}", encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "Possible private configuration"):
+                        validate(self.root, {SNAPSHOT}, environment=environment)
+
+    def test_public_request_exception_is_limited_to_javascript_bundles(self):
+        css = self.root / "assets" / "index-demo123.css"
+        css.write_text(
+            'body { background: url("https://coc-activation-pro.clanreport.workers.dev/request"); }',
+            encoding="utf-8",
+        )
+        (self.root / "index.html").write_text(
+            '<html data-environment="pro"><script src="/assets/index-demo123.js"></script>',
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(ValueError, "Possible private configuration"):
+            validate(self.root, {SNAPSHOT}, environment="pro")
 
     def test_capacity(self):
         self.assertEqual("ok", capacity(79, 100, 80, 90)["status"])
