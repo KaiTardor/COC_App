@@ -31,7 +31,8 @@ test.beforeEach(async ({ page }) => {
     },
   })
   await page.addInitScript(() => {
-    new MutationObserver(() => { document.documentElement.dataset.environment = 'dev' })
+    const environment = (window as unknown as { testEnvironment?: string }).testEnvironment ?? 'dev'
+    new MutationObserver(() => { document.documentElement.dataset.environment = environment })
       .observe(document, { childList: true, subtree: true })
   })
   await page.route('**/current.json', route => route.fulfill({
@@ -118,6 +119,34 @@ test('clan and player explorers open an exact tag directly and report missing ta
   await page.getByRole('button', { name: 'Search', exact: true }).click()
   await expect(page).toHaveURL(url('player', player) + '?lang=en')
   await expect(page.getByRole('heading', { name: 'Recovery player' })).toBeVisible()
+})
+
+test('production exposes the request dialog and posts to the configured endpoint', async ({ page }) => {
+  await page.addInitScript(() => { (window as unknown as { testEnvironment?: string }).testEnvironment = 'pro' })
+  await page.route('https://challenges.cloudflare.com/turnstile/**', route => route.fulfill({
+    contentType: 'application/javascript',
+    body: `window.turnstile = {render: (node, options) => {
+      const button = document.createElement('button'); button.type = 'button'; button.textContent = 'Test verification';
+      button.onclick = () => options.callback('fixture-token'); node.append(button); return 'fixture';
+    }, reset() {}, remove() {}}`,
+  }))
+  const posted: string[] = []
+  await page.route(url => url.pathname === '/fixture-clan-request', async route => {
+    posted.push(route.request().url())
+    expect(route.request().headers().authorization).toBeUndefined()
+    await route.fulfill({ status: 202, json: { status: 'received' } })
+  })
+  await page.goto(url('clan', clan))
+  const trigger = page.locator('footer').getByRole('button', { name: 'Request tracking', exact: true })
+  await expect(trigger).toBeVisible()
+  await trigger.click()
+  const dialog = page.getByRole('dialog', { name: 'Request tracking' })
+  await expect(dialog).toBeVisible()
+  await dialog.getByLabel('Clan tag').fill(clan)
+  await dialog.getByRole('button', { name: 'Test verification' }).click()
+  await dialog.getByRole('button', { name: 'Send request' }).click()
+  await expect(page.getByRole('dialog', { name: 'Request received' })).toBeVisible()
+  expect(posted.map(value => new URL(value).pathname)).toEqual(['/fixture-clan-request'])
 })
 
 test('mobile footer submits a pending request after Turnstile without credentials', async ({ page }) => {
