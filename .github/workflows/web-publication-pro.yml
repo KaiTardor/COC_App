@@ -105,7 +105,15 @@ jobs:
           fi
       - name: Build frontend
         if: env.OPERATION != 'rollback-restore' && env.OPERATION != 'observe'
-        run: npm run build --prefix web/frontend
+        env:
+          VITE_CLANREQUEST_URL: ${{ vars.VITE_CLANREQUEST_URL }}
+          VITE_TURNSTILE_SITE_KEY: ${{ vars.VITE_TURNSTILE_SITE_KEY }}
+        run: |
+          if [[ "$GITHUB_REF" == "refs/heads/main" ]]; then
+            test "$VITE_CLANREQUEST_URL" = "https://coc-activation-pro.clanreport.workers.dev/request"
+            test -n "$VITE_TURNSTILE_SITE_KEY"
+          fi
+          npm run build --prefix web/frontend
       - name: Capture the active PRO release and rollback target
         id: before
         if: env.OPERATION != 'bootstrap' && env.OPERATION != 'preflight'
