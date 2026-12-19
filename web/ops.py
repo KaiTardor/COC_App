@@ -86,12 +86,14 @@ def _capacity_text(capacity):
 
 def summary(entry):
     """GitHub Actions summary; public-safe fields only."""
-    state = "Failed" if entry.get("failure") else {
+    state = ("Deployed · verification failed" if entry.get("deployment_status") == "succeeded"
+             else "Failed") if entry.get("failure") else {
         "skipped_unchanged": "Skipped · desired release already active",
         "deployed": "Deployed",
         "validated": "Validated · no deployment performed",
         "preflight": "Preflight passed · no deployment performed",
         "observed": "Active release verified · no deployment performed",
+        "verified_existing": "Existing release verified · no deployment performed",
         "controlled_failure": "Controlled failure verified · active release unchanged",
         "rolled_back_restored": "Rollback and restoration verified",
     }.get(entry.get("result"), "Succeeded")
@@ -112,11 +114,14 @@ def summary(entry):
         ("Actions run URL", entry.get("actions_run_url")),
         ("Catalog", entry.get("catalog")),
         ("Operation", entry.get("operation")),
+        ("Verifies Actions run", entry.get("verifies_run_id")),
         ("Requested source", entry.get("requested_source")),
         ("Requested snapshot", entry.get("requested_snapshot")),
         ("Staged snapshot", entry.get("snapshot_id")),
         ("Snapshot published", entry.get("snapshot_published_at")),
         ("Deployment", f"`{entry['web_deployment']}`" if entry.get("web_deployment") else None),
+        ("Deployment status", entry.get("deployment_status")),
+        ("Verification status", entry.get("verification_status")),
         ("Web published", entry.get("web_published_at")),
         ("Rollback target (previous active)", _rollback_text(rollback_target)),
         ("Rollback destination", _rollback_text(rollback_destination)),

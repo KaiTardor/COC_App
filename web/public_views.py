@@ -203,6 +203,29 @@ def search_highlights(snapshot, blobs):
     return result
 
 
+def clan_status_rows(con):
+    tables = {row[0] for row in con.execute("show tables").fetchall()}
+    if "clan_tracking_status" in tables:
+        rows = con.execute("select clan_tag, tracking_status from clan_tracking_status order by clan_tag").fetchall()
+        yield "clan-tracking", [(tag, {"status": status}) for tag, status in rows]
+    if "clan_recovery_status" in tables:
+        rows = con.execute("""
+            select r.clan_tag,
+                case when r.recovery_status = 'recovered' and not exists (
+                    select 1 from fct_war_results w join dim_clan c using (id_clan)
+                    where c.clan_tag = r.clan_tag and w.war_type = 'normal'
+                      and strftime(w.month_start_date, '%Y-%m') between r.months_from
+                          and coalesce(r.months_to, r.months_from)
+                ) then 'no_published_wars' else r.recovery_status end,
+                r.months_from, r.months_to
+            from clan_recovery_status r order by r.clan_tag
+        """).fetchall()
+        yield "clan-recovery", [
+            (tag, {"status": status, "months_from": first, "months_to": last})
+            for tag, status, first, last in rows
+        ]
+
+
 def build_views(snapshot, blobs, legacy=False):
     public = {}
 
@@ -230,6 +253,10 @@ def build_views(snapshot, blobs, legacy=False):
     index("leagues", seasons.items(), 16)
     single("league-months", months)
     single("examples", {kind: profiles.explorer_examples(snapshot, kind) for kind in ("clan", "player")})
+
+    with connection(snapshot) as con:
+        for name, rows in clan_status_rows(con):
+            index(name, rows, 16)
     preview = None
     available = analysis.attack_seasons(snapshot, "cwl")
     if not legacy:

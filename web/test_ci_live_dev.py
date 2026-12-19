@@ -109,12 +109,16 @@ class ObserveTest(unittest.TestCase):
             "current.json": json.dumps(pointer).encode(),
             f"versions/{SNAPSHOT}.json": manifest_bytes,
         }
+        annotations = {"workers/message": f"DEV release sha256:{'a' * 64}"}
         with patch("web.ci.live_dev.active_version", return_value=VERSION), \
-             patch("web.ci.live_dev.wrangler_json",
-                   return_value={"id": VERSION, "annotations": {"workers/message":
-                              f"DEV release sha256:{'a' * 64}"}}), \
+             patch("web.ci.live_dev.wrangler_json", return_value={"id": VERSION, "annotations": annotations}), \
              patch("web.ci.live_dev.fetch", side_effect=lambda name, **_: responses[name]):
             observed = live_dev.observe()
+            annotations["workers/message"] += f"; gold={SNAPSHOT}"
+            self.assertEqual(live_dev.observe(), observed)
+            annotations["workers/message"] = f"DEV release sha256:{'a' * 64}; gold=20261201T000000Z-12345678"
+            with self.assertRaisesRegex(ValueError, "Gold snapshot annotation"):
+                live_dev.observe()
         self.assertEqual(observed["web_deployment"], VERSION)
         self.assertEqual(observed["release_identity"], "a" * 64)
 

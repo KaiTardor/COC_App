@@ -13,7 +13,10 @@ import duckdb
 from streamlit.testing.v1 import AppTest
 
 from app.services.database import current_snapshot, pin_active_snapshot, query
-from serving.download_snapshot import EXPECTED_TABLES, MAX_MANIFEST_BYTES, REMOTE_ROOT, remote_root, verify_snapshot
+from serving.download_snapshot import (
+    DEV_STATUS_TABLES, EXPECTED_TABLES, MAX_MANIFEST_BYTES, REMOTE_ROOT,
+    read_valid_manifest, remote_root, verify_snapshot,
+)
 from serving.snapshot_store import SYNC_LOCK, read_state, snapshot_lock, snapshot_root
 from serving.sync_snapshot import sync_once
 
@@ -94,6 +97,35 @@ def publish(volume, workspace, generation, *, attacker=1, catalog="pro_coc"):
         dict(header, status="ready", manifest=f"{identifier}/manifest.json"),
     ).encode()
     return identifier
+
+
+class RecoveryManifestTests(unittest.TestCase):
+    def test_old_dev_manifest_and_complete_extended_manifest_are_supported(self):
+        identifier = "20261203T085701Z-c895665d"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for catalog, extra, accepted in (
+                ("dev_coc", set(), True),
+                ("dev_coc", DEV_STATUS_TABLES, True),
+                ("dev_coc", {"clan_tracking_status"}, False),
+                ("pro_coc", DEV_STATUS_TABLES, False),
+            ):
+                with self.subTest(catalog=catalog, extra=extra):
+                    tables = {
+                        name: {"file": f"{name}.parquet", "rows": 0, "size_bytes": 1,
+                               "delta_version": 0, "sha256": "0" * 64}
+                        for name in EXPECTED_TABLES | extra
+                    }
+                    (root / "manifest.json").write_text(json.dumps({
+                        "format_version": 1, "snapshot_id": identifier, "catalog": catalog,
+                        "created_at_utc": "2026-12-03T08:57:01+00:00", "schema": "gold",
+                        "tables": tables, "total_rows": 0, "total_bytes": len(tables),
+                    }))
+                    if accepted:
+                        self.assertEqual(read_valid_manifest(root, identifier, catalog=catalog)["tables"], tables)
+                    else:
+                        with self.assertRaises(ValueError):
+                            read_valid_manifest(root, identifier, catalog=catalog)
 
 
 class SnapshotSyncTests(unittest.TestCase):

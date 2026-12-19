@@ -101,8 +101,8 @@ export default function Chart({ lang, label, series, kind = 'line', stacked = fa
   return <figure>
     <div ref={element} className="h-52 w-full" style={horizontal ? { height: Math.max(208, 60 + axis.length * 26) } : undefined}
       role="img" aria-label={label} />
-    <details className="muted text-sm chart-keyboard">
-      <summary className="cursor-pointer">{copy(lang, 'Chart data', 'Datos del gráfico')}</summary>
+    <details className="muted text-sm">
+      <summary className="chart-data-toggle">{copy(lang, 'Chart data', 'Datos del gráfico')}</summary>
       <div className="mt-2 overflow-auto">
         <table className="w-full chart-data">
           <caption className="sr-only">{label}</caption>

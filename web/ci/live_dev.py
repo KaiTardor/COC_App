@@ -109,7 +109,9 @@ def observe():
     if hashlib.sha256(data).hexdigest() != pointer["sha256"] or active_version() != version:
         raise ValueError("Active DEV release changed or did not match its pointer")
     message = (details.get("annotations") or {}).get("workers/message") or ""
-    match = re.fullmatch(re.escape(RELEASE_MESSAGE_PREFIX) + f"({HASH})", message)
+    match = re.fullmatch(re.escape(RELEASE_MESSAGE_PREFIX) + f"({HASH})(?:; gold=({SNAPSHOT}))?", message)
+    if match and match[2] and match[2] != identifier:
+        raise ValueError("Worker Gold snapshot annotation does not match the hosted pointer")
     return {
         "snapshot_id": identifier, "web_deployment": version, "manifest_sha256": pointer["sha256"],
         "release_identity": match[1] if match else None,

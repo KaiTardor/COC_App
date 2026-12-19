@@ -9,6 +9,7 @@ import ranks from '../../../app/static/ranking-bars.svg'
 import logo from '../../../app/static/coc-analytics.svg'
 import fontLicense from '../../../app/static/silkscreen-OFL.txt?url&no-inline'
 import { connect } from './data'
+import { ClanRequestDialog } from './ClanRequest'
 import type { Row } from './data'
 import { badgeUrl, Cards, copy, DataTable, Empty, entityUrl, favorites, fmt, forgetFavorite, LimitedList, linkedColumn, percent,
   readPreference, Status, useRecents, useResource, writePreference } from './ui'
@@ -153,6 +154,8 @@ function App() {
   const [collapsed, setCollapsed] = useState(() => readPreference('clanreport.sidebar-collapsed', false))
   const scroll = useRef(new Map<string, number>())
   const previousPath = useRef(location.pathname)
+  const [profiles, setProfiles] = useState(() =>
+    readPreference<Record<string, string>>('clanreport.sidebar-profiles', {}, sessionStorage))
   const t = (en: string, es: string) => copy(lang, en, es)
   const connection = useResource(connect, [])
   const snapshot = connection.value
@@ -173,6 +176,18 @@ function App() {
   useEffect(() => {
     setMenu(false)
   }, [location.pathname])
+  useEffect(() => {
+    const kind = location.pathname.startsWith('/clan/') ? 'clan'
+      : location.pathname.startsWith('/player/') ? 'player'
+        : location.pathname === '/clanes' && params.has('tag') ? 'clan'
+          : location.pathname === '/jugadores' && params.has('tag') ? 'player' : null
+    if (!kind) return
+    const destination = location.pathname + location.search
+    const next = { ...readPreference<Record<string, string>>('clanreport.sidebar-profiles', {}, sessionStorage),
+      [kind]: destination }
+    writePreference('clanreport.sidebar-profiles', next, sessionStorage)
+    setProfiles(next)
+  }, [location.pathname, location.search])
   useLayoutEffect(() => {
     const changedPath = previousPath.current !== location.pathname
     previousPath.current = location.pathname
@@ -213,6 +228,13 @@ function App() {
     const [path, en, es, , identity] = areas[index]
     const matchesProfile = (identity === 'clan' || identity === 'player') && location.pathname.startsWith(`/${identity}/`)
     const label = t(en, es)
+    const remembered = profiles[identity]
+    if (!matchesProfile && location.pathname !== path && remembered &&
+      (remembered.startsWith(`/${identity}/`) || remembered.startsWith(`${path}?`))) {
+      const target = new URL(remembered, window.location.origin)
+      if (target.searchParams.has('lang')) target.searchParams.set('lang', lang)
+      return <NavLink className={`identity-${identity}`} to={target.pathname + target.search}>{label}</NavLink>
+    }
     return matchesProfile ? <Link className={`identity-${identity}`} to={path} aria-current="location">{label}</Link>
       : <NavLink className={`identity-${identity}`} to={path}>{label}</NavLink>
   }
@@ -262,7 +284,10 @@ function App() {
             {new Date(snapshot.date).toLocaleString(lang, { timeZone: 'UTC' })} UTC</time>
             <span className="block" data-testid="snapshot">{snapshot.id} · {t('Snapshot age', 'Antigüedad de los datos')}: {Math.max(0,
               Math.floor((Date.now() - Date.parse(snapshot.date)) / 3_600_000))} h</span></div>
-          <button className="subtle" onClick={connection.retry}>{t('Check for updates', 'Buscar actualizaciones')}</button>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="subtle" onClick={connection.retry}>{t('Check for updates', 'Buscar actualizaciones')}</button>
+            {dev && <ClanRequestDialog lang={lang} />}
+          </div>
           <p className="w-full">{t('ClanReport is an unofficial fan project.', 'ClanReport es un proyecto independiente y no oficial.')}{' '}
             <Link to="/proyecto#aviso-legal">{t('Fan content policy', 'Política de contenido de fans')}</Link>{' · '}
             <a href={fontLicense}>{t('Font license', 'Licencia tipográfica')}</a></p>

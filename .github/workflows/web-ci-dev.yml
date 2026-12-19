@@ -1,0 +1,45 @@
+name: Web CI (DEV)
+
+on:
+  push:
+    branches: [feat/recovery-status-dev]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web/frontend
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/frontend/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npx --no-install playwright install --with-deps chromium
+      - run: node --test tests/dev-lifecycle.test.mjs
+      - name: Test sidebar navigation and footer request
+        env:
+          VITE_CLANREQUEST_URL: /fixture-clan-request
+          VITE_TURNSTILE_SITE_KEY: fixture-site-key
+        run: |
+          npm run build
+          npx --no-install vite preview --host 127.0.0.1 --port 4173 --strictPort &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for attempt in {1..30}; do
+            if curl -fsS http://127.0.0.1:4173/ > /dev/null; then break; fi
+            sleep 1
+          done
+          npm test -- recovery.spec.ts

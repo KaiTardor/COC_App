@@ -30,6 +30,9 @@ FORBIDDEN = re.compile(
     rb"https?://[^/\"'\s]*(?:databricks\.(?:net|com)|coc-activation-[^/\"'\s]+)|"
     rb"dapi[a-f0-9]{32}\b|/Volumes/(?:dev|pro)_coc/)"
 )
+DEV_PUBLIC_REQUEST = re.compile(
+    rb"""(["'`])https://coc-activation-dev\.clanreport\.workers\.dev/request\1"""
+)
 
 
 def capacity(count, limit, warn, critical):
@@ -128,7 +131,11 @@ def validate(stage, expected_ids, *, limit=LIMIT, warn=80, critical=90, environm
         data = path.read_bytes()
         if len(data) > ASSET_LIMIT:
             raise ValueError(f"Asset exceeds 25 MiB: {name}")
-        if FORBIDDEN.search(data):
+        # Only the anonymous DEV route may be embedded in the frontend.
+        audited = DEV_PUBLIC_REQUEST.sub(b'""', data) if (
+            environment == "dev" and name.startswith("assets/") and name.endswith(".js")
+        ) else data
+        if FORBIDDEN.search(audited):
             raise ValueError(f"Possible private configuration or source map: {name}")
         content_hash = hashlib.sha256(data).hexdigest()
         if name.startswith("blobs/") and content_hash != path.stem:
