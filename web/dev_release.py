@@ -121,7 +121,8 @@ def blob_references(paths, manifests, *, exact=True, fetch=None, include_compati
     return seen
 
 
-def validate(stage, expected_ids, *, limit=LIMIT, warn=80, critical=90, environment="dev"):
+def validate(stage, expected_ids, *, limit=LIMIT, warn=80, critical=90, environment="dev",
+             blob_sizes=None):
     paths = {}
     sizes = {}
     hashes = {}
@@ -149,7 +150,12 @@ def validate(stage, expected_ids, *, limit=LIMIT, warn=80, critical=90, environm
             raise ValueError(f"Content-address mismatch: {name}")
         paths[name] = path
         hashes[name] = content_hash
-        sizes[name] = [len(data), packed_bytes(data)]
+        measured = (blob_sizes or {}).get(content_hash) if name.startswith("blobs/") else None
+        # Reuse only the gzip estimate for identical bytes measured by the
+        # current build. Security, capacity and integrity checks still read
+        # every asset; blobs fetched from a live release are measured here.
+        gzip_size = measured[1] if measured and measured[0] == len(data) else packed_bytes(data)
+        sizes[name] = [len(data), gzip_size]
     required = {"index.html", "current.json", "robots.txt", "_headers", "_redirects"}
     if not required <= paths.keys() or not any(BUNDLE.fullmatch(name) for name in paths):
         raise ValueError("Incomplete static stage")
@@ -300,7 +306,8 @@ def stage_release(current, previous, dist, output, gold_root, activate, retain_f
         (site / "index.html").write_text(html, encoding="utf-8")
         for name in ("_headers", "_redirects", "robots.txt"):
             shutil.copyfile(SITE / name, site / name)
-        checked = validate(site, ids, environment=environment, **limits)
+        blob_sizes = {digest: sizes for report in reports for digest, sizes in report["files"].items()}
+        checked = validate(site, ids, environment=environment, blob_sizes=blob_sizes, **limits)
         site.rename(output)
     return {**checked, "data_pair": data_stats}
 
