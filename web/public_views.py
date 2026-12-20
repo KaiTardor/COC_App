@@ -209,7 +209,13 @@ def clan_status_rows(con):
         rows = con.execute("select clan_tag, tracking_status from clan_tracking_status order by clan_tag").fetchall()
         yield "clan-tracking", [(tag, {"status": status}) for tag, status in rows]
     if "clan_recovery_status" in tables:
-        rows = con.execute("""
+        columns = {row[0] for row in con.execute("describe clan_recovery_status").fetchall()}
+        cwl = ("cwl_recovery_status", "cwl_months_from", "cwl_months_to")
+        cwl_select = (
+            "r.cwl_recovery_status, r.cwl_months_from, r.cwl_months_to"
+            if set(cwl) <= columns else "null, null, null"
+        )
+        rows = con.execute(f"""
             select r.clan_tag,
                 case when r.recovery_status = 'recovered' and not exists (
                     select 1 from fct_war_results w join dim_clan c using (id_clan)
@@ -217,13 +223,18 @@ def clan_status_rows(con):
                       and strftime(w.month_start_date, '%Y-%m') between r.months_from
                           and coalesce(r.months_to, r.months_from)
                 ) then 'no_published_wars' else r.recovery_status end,
-                r.months_from, r.months_to
+                r.months_from, r.months_to, {cwl_select}
             from clan_recovery_status r order by r.clan_tag
         """).fetchall()
-        yield "clan-recovery", [
-            (tag, {"status": status, "months_from": first, "months_to": last})
-            for tag, status, first, last in rows
-        ]
+        result = []
+        for tag, status, first, last, cwl_status, cwl_first, cwl_last in rows:
+            item = {}
+            if status is not None:
+                item.update({"status": status, "months_from": first, "months_to": last})
+            if cwl_status is not None:
+                item.update({"cwl_status": cwl_status, "cwl_months_from": cwl_first, "cwl_months_to": cwl_last})
+            result.append((tag, item))
+        yield "clan-recovery", result
 
 
 def build_views(snapshot, blobs, legacy=False):
