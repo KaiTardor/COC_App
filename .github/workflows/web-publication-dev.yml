@@ -16,11 +16,8 @@ on:
       revision:
         description: Optional full source commit SHA on the selected DEV branch
         default: ''
-      validated_identity:
-        description: Optional release SHA-256 from a successful validation of the pinned inputs
-        default: ''
-      validation_run:
-        description: Successful validate run ID whose staged artifact can be reused for publish
+      validated_stage:
+        description: Optional "validate run ID:release SHA-256" to reuse a validated stage
         default: ''
       operation:
         description: DEV operation (rollback-restore authorizes both version switches)
@@ -34,11 +31,6 @@ on:
         description: Keep a browser tab open during a publish to a newer snapshot
         type: boolean
         default: false
-      test_scope:
-        description: Validation scope (smoke skips full Playwright/restage; full runs full suite)
-        type: choice
-        options: [smoke, full]
-        default: smoke
       rollback_version:
         description: Captured DEV rollback Worker version (required for rollback-restore)
         default: ''
@@ -59,7 +51,7 @@ concurrency:
 
 jobs:
   publish:
-    if: inputs.operation != 'verify' && (github.ref == 'refs/heads/experiment/web-serving-poc' || github.ref == 'refs/heads/feat/recovery-status-dev')
+    if: inputs.operation != 'verify' && (github.ref == 'refs/heads/experiment/web-serving-poc' || github.ref == 'refs/heads/feat/recovery-status-dev' || github.ref == 'refs/heads/feat/cwl-recovery-status')
     runs-on: ubuntu-latest
     environment: cloudflare-dev
     timeout-minutes: 60
@@ -146,14 +138,16 @@ jobs:
         run: python -m web.ci.live_dev "$ACTIVE_RELEASE"
       - name: Reuse a validated DEV stage
         id: reuse
-        if: inputs.operation == 'publish' && inputs.validation_run != '' && inputs.validated_identity != ''
+        if: inputs.operation == 'publish' && inputs.validated_stage != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          VALIDATION_RUN: ${{ inputs.validation_run }}
-          VALIDATED_IDENTITY: ${{ inputs.validated_identity }}
+          VALIDATED_STAGE: ${{ inputs.validated_stage }}
           EXPECTED_SOURCE: ${{ inputs.source }}
           EXPECTED_REVISION: ${{ inputs.revision }}
         run: |
+          VALIDATION_RUN="${VALIDATED_STAGE%%:*}"
+          VALIDATED_IDENTITY="${VALIDATED_STAGE##*:}"
+          echo "VALIDATED_IDENTITY=$VALIDATED_IDENTITY" >> "$GITHUB_ENV"
           [[ "$VALIDATION_RUN" =~ ^[0-9]+$ ]]
           [[ "$VALIDATED_IDENTITY" =~ ^[a-f0-9]{64}$ ]]
           gh run download "$VALIDATION_RUN" -R "$GITHUB_REPOSITORY" -n "dev-stage-$VALIDATED_IDENTITY" -D "$BASE_ROOT/reused-stage"
@@ -301,7 +295,7 @@ jobs:
         if: inputs.operation == 'validate'
         env:
           SNAPSHOT_ID: ${{ steps.snapshot.outputs.id || steps.reuse.outputs.id }}
-          TEST_SCOPE: ${{ inputs.test_scope || 'smoke' }}
+          TEST_SCOPE: ${{ vars.DEV_TEST_SCOPE || 'smoke' }}
         run: bash web/ci/integration_dev.sh
       - name: Package validated DEV stage
         id: package
@@ -354,7 +348,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          VALIDATED_IDENTITY: ${{ inputs.validated_identity }}
+          VALIDATED_IDENTITY: ${{ env.VALIDATED_IDENTITY }}
         run: |
           python - "$BASE_ROOT/stage-report.json" <<'PY'
           import json, os, re, sys
@@ -379,7 +373,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           SNAPSHOT_ID: ${{ steps.snapshot.outputs.id || steps.reuse.outputs.id }}
           WATCH_BROWSER: ${{ inputs.watch_browser }}
-          EXPECTED_REF: ${{ github.ref == 'refs/heads/feat/recovery-status-dev' && 'refs/heads/feat/recovery-status-dev' || 'refs/heads/experiment/web-serving-poc' }}
+          EXPECTED_REF: ${{ github.ref == 'refs/heads/feat/cwl-recovery-status' && 'refs/heads/feat/cwl-recovery-status' || (github.ref == 'refs/heads/feat/recovery-status-dev' && 'refs/heads/feat/recovery-status-dev' || 'refs/heads/experiment/web-serving-poc') }}
         run: |
           if [[ "$WATCH_BROWSER" != true ]]; then
             bash web/ci/deploy_dev.sh
@@ -503,7 +497,7 @@ jobs:
           esac
 
   verify:
-    if: inputs.operation == 'verify' && (github.ref == 'refs/heads/experiment/web-serving-poc' || github.ref == 'refs/heads/feat/recovery-status-dev')
+    if: inputs.operation == 'verify' && (github.ref == 'refs/heads/experiment/web-serving-poc' || github.ref == 'refs/heads/feat/recovery-status-dev' || github.ref == 'refs/heads/feat/cwl-recovery-status')
     runs-on: ubuntu-latest
     environment: cloudflare-dev
     timeout-minutes: 15
