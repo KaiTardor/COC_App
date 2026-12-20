@@ -1,0 +1,11 @@
+# DEV publication toolchain. The Streamlit/Render installations use their existing files.
+databricks-sdk==0.177.0
+duckdb==2.0.1
+pyarrow==26.0.1
+streamlit==1.68.0
+plotly==7.2.0
+pandas==3.1.2
+numpy==2.5.5
+Pillow==13.0.0
+Jinja2==3.1.6
+requests==2.34.2

@@ -13,7 +13,10 @@ import duckdb
 from streamlit.testing.v1 import AppTest
 
 from app.services.database import current_snapshot, pin_active_snapshot, query
-from serving.download_snapshot import EXPECTED_TABLES, MAX_MANIFEST_BYTES, REMOTE_ROOT, remote_root, verify_snapshot
+from serving.download_snapshot import (
+    EXPECTED_TABLES, MAX_MANIFEST_BYTES, REMOTE_ROOT, STATUS_TABLES,
+    read_valid_manifest, remote_root, verify_snapshot,
+)
 from serving.snapshot_store import SYNC_LOCK, read_state, snapshot_lock, snapshot_root
 from serving.sync_snapshot import sync_once
 
@@ -53,7 +56,7 @@ class FakeVolume:
         return SimpleNamespace(contents=stream)
 
 
-def publish(volume, workspace, generation, *, attacker=1, catalog="pro_coc"):
+def publish(volume, workspace, generation, *, attacker=1, catalog="pro_coc", status_tables=False):
     identifier = f"20261203T0857{generation:02d}Z-c895665d"
     volume_root = remote_root(catalog)
     prefix = f"{volume_root}/{identifier}"
@@ -66,7 +69,7 @@ def publish(volume, workspace, generation, *, attacker=1, catalog="pro_coc"):
     }
     tables = {}
     with duckdb.connect(":memory:", config={"threads": 2}) as con:
-        for table in sorted(EXPECTED_TABLES):
+        for table in sorted(EXPECTED_TABLES | (STATUS_TABLES if status_tables else set())):
             sql = TABLE_QUERIES.get(table, "select {generation} as generation")
             relation = con.sql(sql.format(attacker=attacker, generation=generation))
             file = workspace / f"{table}.parquet"
@@ -94,6 +97,59 @@ def publish(volume, workspace, generation, *, attacker=1, catalog="pro_coc"):
         dict(header, status="ready", manifest=f"{identifier}/manifest.json"),
     ).encode()
     return identifier
+
+
+class RecoveryManifestTests(unittest.TestCase):
+    def test_thirteen_and_fifteen_table_manifests_are_supported_in_both_catalogs(self):
+        identifier = "20261203T085701Z-c895665d"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for catalog, extra, accepted in (
+                ("dev_coc", set(), True),
+                ("dev_coc", STATUS_TABLES, True),
+                ("pro_coc", set(), True),
+                ("pro_coc", STATUS_TABLES, True),
+                ("dev_coc", {"clan_tracking_status"}, False),
+                ("pro_coc", {"clan_tracking_status"}, False),
+                ("pro_coc", {"clan_recovery_status"}, False),
+                ("pro_coc", {"unknown_table"}, False),
+            ):
+                with self.subTest(catalog=catalog, extra=extra):
+                    tables = {
+                        name: {"file": f"{name}.parquet", "rows": 0, "size_bytes": 1,
+                               "delta_version": 0, "sha256": "0" * 64}
+                        for name in EXPECTED_TABLES | extra
+                    }
+                    (root / "manifest.json").write_text(json.dumps({
+                        "format_version": 1, "snapshot_id": identifier, "catalog": catalog,
+                        "created_at_utc": "2026-12-03T08:57:01+00:00", "schema": "gold",
+                        "tables": tables, "total_rows": 0, "total_bytes": len(tables),
+                    }))
+                    if accepted:
+                        self.assertEqual(read_valid_manifest(root, identifier, catalog=catalog)["tables"], tables)
+                    else:
+                        with self.assertRaises(ValueError):
+                            read_valid_manifest(root, identifier, catalog=catalog)
+
+    def test_manifest_catalog_must_match_the_requested_catalog(self):
+        identifier = "20261203T085701Z-c895665d"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tables = {
+                name: {"file": f"{name}.parquet", "rows": 0, "size_bytes": 1,
+                       "delta_version": 0, "sha256": "0" * 64}
+                for name in EXPECTED_TABLES | STATUS_TABLES
+            }
+            for catalog in ("dev_coc", "pro_coc"):
+                (root / "manifest.json").write_text(json.dumps({
+                    "format_version": 1, "snapshot_id": identifier, "catalog": catalog,
+                    "created_at_utc": "2026-12-03T08:57:01+00:00", "schema": "gold",
+                    "tables": tables, "total_rows": 0, "total_bytes": len(tables),
+                }))
+                with self.subTest(catalog=catalog):
+                    other = "pro_coc" if catalog == "dev_coc" else "dev_coc"
+                    with self.assertRaisesRegex(ValueError, "snapshot de"):
+                        read_valid_manifest(root, identifier, catalog=other)
 
 
 class SnapshotSyncTests(unittest.TestCase):
@@ -174,6 +230,11 @@ class SnapshotSyncTests(unittest.TestCase):
             self.assertEqual(snapshot_root().name, "snapshots-dev")
             with pin_active_snapshot(dev_root) as (_, snapshot):
                 self.assertEqual(snapshot, dev_root / dev)
+
+    def test_pro_sync_accepts_a_fifteen_table_snapshot(self):
+        identifier = self.publish(1, status_tables=True)
+        self.assertEqual(self.sync(), "updated")
+        self.assertEqual(self.read().active_id, identifier)
 
     def test_incomplete_or_invalid_latest_is_rejected(self):
         self.activate_next(1)

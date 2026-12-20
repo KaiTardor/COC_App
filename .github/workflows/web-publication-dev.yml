@@ -1,0 +1,572 @@
+name: web-publication-dev
+# Manual-only DEV publication workflow. The temporary push trigger was
+# removed after the first controlled trial; schedule triggers stay off.
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Explicit target
+        type: choice
+        options: [dev]
+        default: dev
+      source:
+        description: '"latest" or a pinned snapshot ID'
+        default: latest
+      revision:
+        description: Optional full source commit SHA on the selected DEV branch
+        default: ''
+      validated_identity:
+        description: Optional release SHA-256 from a successful validation of the pinned inputs
+        default: ''
+      validation_run:
+        description: Successful validate run ID whose staged artifact can be reused for publish
+        default: ''
+      operation:
+        description: DEV operation (rollback-restore authorizes both version switches)
+        type: choice
+        options: [validate, publish, verify, no-op, fail-before, fail-stage, rollback-restore]
+        default: validate
+      verification_run:
+        description: Existing DEV publish run ID to verify, required for verify
+        default: ''
+      watch_browser:
+        description: Keep a browser tab open during a publish to a newer snapshot
+        type: boolean
+        default: false
+      test_scope:
+        description: Validation scope (smoke skips full Playwright/restage; full runs full suite)
+        type: choice
+        options: [smoke, full]
+        default: smoke
+      rollback_version:
+        description: Captured DEV rollback Worker version (required for rollback-restore)
+        default: ''
+      rollback_snapshot:
+        description: Captured DEV rollback snapshot ID
+        default: ''
+      rollback_manifest:
+        description: Captured DEV rollback manifest SHA-256
+        default: ''
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: web-publication-dev
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: inputs.operation != 'verify' && (github.ref == 'refs/heads/experiment/web-serving-poc' || github.ref == 'refs/heads/feat/recovery-status-dev')
+    runs-on: ubuntu-latest
+    environment: cloudflare-dev
+    timeout-minutes: 60
+    env:
+      WRANGLER_SEND_METRICS: 'false'
+      WRANGLER_HIDE_BANNER: 'true'
+      DEV_OPERATION: ${{ inputs.operation }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: ${{ inputs.revision != '' && '0' || '1' }}
+          persist-credentials: false
+      - name: Pin the approved source revision
+        if: inputs.revision != ''
+        env:
+          SOURCE_REVISION: ${{ inputs.revision }}
+        run: |
+          [[ "$SOURCE_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git cat-file -t "$SOURCE_REVISION")" = commit
+          git merge-base --is-ancestor "$SOURCE_REVISION" HEAD
+          git switch --detach "$SOURCE_REVISION"
+          test "$(git rev-parse HEAD)" = "$SOURCE_REVISION"
+          echo "Building source commit $SOURCE_REVISION"
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12.16"
+          cache: pip
+          cache-dependency-path: web/ci/requirements.txt
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "22.23.5"
+          cache: npm
+          cache-dependency-path: web/frontend/package-lock.json
+      - name: Explicit environment guard
+        env:
+          TARGET: ${{ inputs.environment || 'dev' }}
+        run: |
+          python -m web.ops check-env "$TARGET" \
+            --catalog dev_coc --worker clanreport-web-dev
+      - name: Prepare directories
+        run: |
+          df -h "$RUNNER_TEMP"
+          available=$(df -B1 --output=avail "$RUNNER_TEMP" | tail -1)
+          if [[ "$DEV_OPERATION" != rollback-restore && "$available" -lt $((7 * 1024**3)) ]]; then
+            echo "Need at least 7 GiB of free runner disk before staging DEV"
+            exit 1
+          fi
+          work=$(mktemp -d "$RUNNER_TEMP/clanreport-dev.XXXXXXXX")
+          echo "BASE_ROOT=$work" >> "$GITHUB_ENV"
+          echo "ACTIVE_RELEASE=$work/active-before.json" >> "$GITHUB_ENV"
+          echo "DEV_STAGE=$work/stage" >> "$GITHUB_ENV"
+          echo "GOLD_ROOT=$work/gold" >> "$GITHUB_ENV"
+          mkdir "$work/gold"
+      - name: Install
+        run: |
+          python -m pip install -r web/ci/requirements.txt
+          if [[ "$DEV_OPERATION" != rollback-restore && "$DEV_OPERATION" != fail-before ]]; then
+            npm ci --prefix web/frontend
+          fi
+      - name: Build frontend
+        if: inputs.operation != 'rollback-restore' && inputs.operation != 'fail-before'
+        env:
+          VITE_CLANREQUEST_URL: ${{ vars.VITE_CLANREQUEST_URL }}
+          VITE_TURNSTILE_SITE_KEY: ${{ vars.VITE_TURNSTILE_SITE_KEY }}
+        run: |
+          if [[ "$GITHUB_REF" == "refs/heads/feat/recovery-status-dev" ]]; then
+            test "$VITE_CLANREQUEST_URL" = "https://coc-activation-dev.clanreport.workers.dev/request"
+            test -n "$VITE_TURNSTILE_SITE_KEY"
+          fi
+          npm run build --prefix web/frontend
+      - name: Install browser and run lightweight suites
+        id: lightweight
+        if: inputs.operation == 'validate' || (inputs.operation == 'publish' && inputs.watch_browser)
+        run: |
+          python -m unittest discover -s tests
+          python -m unittest discover -s web -t .
+          cd web/frontend
+          npx --no-install playwright install --with-deps chromium
+      - name: Capture the active DEV release and rollback target
+        id: before
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: python -m web.ci.live_dev "$ACTIVE_RELEASE"
+      - name: Reuse a validated DEV stage
+        id: reuse
+        if: inputs.operation == 'publish' && inputs.validation_run != '' && inputs.validated_identity != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VALIDATION_RUN: ${{ inputs.validation_run }}
+          VALIDATED_IDENTITY: ${{ inputs.validated_identity }}
+          EXPECTED_SOURCE: ${{ inputs.source }}
+          EXPECTED_REVISION: ${{ inputs.revision }}
+        run: |
+          [[ "$VALIDATION_RUN" =~ ^[0-9]+$ ]]
+          [[ "$VALIDATED_IDENTITY" =~ ^[a-f0-9]{64}$ ]]
+          gh run download "$VALIDATION_RUN" -R "$GITHUB_REPOSITORY" -n "dev-stage-$VALIDATED_IDENTITY" -D "$BASE_ROOT/reused-stage"
+          test -f "$BASE_ROOT/reused-stage/stage-report.json"
+          test -f "$BASE_ROOT/reused-stage/stage/current.json"
+          python - "$BASE_ROOT/reused-stage/stage-report.json" "$BASE_ROOT/reused-stage/metadata.json" <<'PY'
+          import hashlib, json, os, sys
+          report = json.load(open(sys.argv[1]))
+          meta_path = sys.argv[2]
+          meta = json.load(open(meta_path)) if os.path.exists(meta_path) else {}
+          expected = os.environ["VALIDATED_IDENTITY"]
+          actual = report["release_identity"]
+          if actual != expected:
+              raise SystemExit(f"Validated identity mismatch: {actual} != {expected}")
+          for field in ("release_identity", "snapshot_id", "manifest_sha256", "paths"):
+              if field in meta and meta[field] != report.get(field):
+                  raise SystemExit(f"Artifact metadata mismatch: {field}")
+          source = os.environ["EXPECTED_SOURCE"].strip()
+          if source and source != "latest" and report["snapshot_id"] != source:
+              raise SystemExit(f"Validated snapshot mismatch: {report['snapshot_id']} != {source}")
+          revision = os.environ["EXPECTED_REVISION"].strip()
+          if revision and meta.get("source_commit") and meta["source_commit"] != revision:
+              raise SystemExit("Validated source commit mismatch")
+          required_meta = ("source_commit", "source_ref", "validation_run_id", "validation_workflow", "catalog", "manifest_sha256")
+          missing = [k for k in required_meta if not meta.get(k)]
+          if missing:
+              raise SystemExit(f"Missing artifact metadata: {missing}")
+          if meta.get("catalog") != "dev_coc":
+              raise SystemExit("Artifact catalog mismatch")
+          if str(meta.get("validation_run_id")) != os.environ["VALIDATION_RUN"]:
+              raise SystemExit("Artifact validation_run_id mismatch")
+          if meta.get("validation_workflow") != "web-publication-dev":
+              raise SystemExit("Artifact validation workflow mismatch")
+          snapshot = report["snapshot_id"]
+          manifest_path = os.path.join(os.environ["BASE_ROOT"], "reused-stage/stage/versions", snapshot + ".json")
+          manifest_bytes = open(manifest_path, "rb").read()
+          manifest_sha256 = hashlib.sha256(manifest_bytes).hexdigest()
+          if manifest_sha256 != report["manifest_sha256"]:
+              raise SystemExit("Manifest content hash mismatch")
+          manifest = json.loads(manifest_bytes)
+          # Verify manifest-listed content hashes when present (guards corrupted/tampered artifacts).
+          stage = os.path.join(os.environ["BASE_ROOT"], "reused-stage/stage")
+          seen = 0
+          file_rows = manifest.get("files") or []
+          if isinstance(file_rows, dict):
+              file_rows = [{"path": k, **v} if isinstance(v, dict) else {"path": k} for k, v in file_rows.items()]
+          for row in file_rows:
+              path = (row.get("path") or "").lstrip("/")
+              digest = row.get("sha256") or row.get("hash")
+              if not path or not digest:
+                  continue
+              actual_digest = hashlib.sha256(open(os.path.join(stage, path), "rb").read()).hexdigest()
+              if actual_digest != digest:
+                  raise SystemExit(f"Content hash mismatch: {path}")
+              seen += 1
+          # Always verify the active manifest content hash (required) and current.json pointer.
+          current = json.load(open(os.path.join(stage, "current.json")))
+          if current.get("snapshot_id") != snapshot:
+              raise SystemExit("current.json snapshot mismatch")
+          if current.get("sha256") != manifest_sha256:
+              raise SystemExit("current.json manifest hash mismatch")
+          if seen == 0:
+              print("No per-file hashes in manifest; verified manifest/current.json hashes")
+          print(actual)
+          PY
+          rm -rf -- "$DEV_STAGE"
+          mv "$BASE_ROOT/reused-stage/stage" "$DEV_STAGE"
+          mv "$BASE_ROOT/reused-stage/stage-report.json" "$BASE_ROOT/stage-report.json"
+          echo "reused=true" >> "$GITHUB_OUTPUT"
+          python - "$BASE_ROOT/stage-report.json" "$GITHUB_OUTPUT" "$GITHUB_ENV" <<'PY'
+          import json, sys
+          report = json.load(open(sys.argv[1]))
+          previous = report.get('retained_snapshot_id') or ''
+          with open(sys.argv[2], "a") as out:
+              print(f"id={report['snapshot_id']}", file=out)
+              print(f"previous={previous}", file=out)
+              print(f"published_at=", file=out)
+          with open(sys.argv[3], "a") as env:
+              print(f"PREVIOUS_ID={previous}", file=env)
+              print(f"SNAPSHOT_ID={report['snapshot_id']}", file=env)
+          PY
+      - name: Resolve the requested DEV snapshot
+        id: snapshot
+        if: inputs.operation != 'rollback-restore' && steps.reuse.outputs.reused != 'true'
+        env:
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+          SOURCE: ${{ inputs.operation == 'fail-before' && '20991231T235959Z-00000000' || inputs.source }}
+        run: python -m web.ci.resolve_snapshot --active "$ACTIVE_RELEASE" --source "$SOURCE"
+      - name: Download validated DEV snapshot(s)
+        id: download
+        if: inputs.operation != 'rollback-restore' && steps.reuse.outputs.reused != 'true'
+        continue-on-error: ${{ inputs.operation == 'fail-before' }}
+        env:
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id || steps.reuse.outputs.id }}
+          PREVIOUS_ID: ${{ steps.snapshot.outputs.previous || steps.reuse.outputs.previous }}
+          GOLD_PUBLISHED_AT: ${{ steps.snapshot.outputs.published_at }}
+        run: |
+          echo "PREVIOUS_ID=$PREVIOUS_ID" >> "$GITHUB_ENV"
+          python - <<'PY'
+          import os
+          from databricks.sdk import WorkspaceClient
+          from databricks.sdk.errors import NotFound
+          from serving.download_snapshot import download_snapshot
+          from pathlib import Path
+          root = Path(os.environ["GOLD_ROOT"])
+          client = WorkspaceClient()
+          requested = os.environ['SNAPSHOT_ID']
+          for name in (requested, os.environ['PREVIOUS_ID']):
+              published_at = (os.environ['GOLD_PUBLISHED_AT'] or None) if name == requested else None
+              try:
+                  download_snapshot(name, root=root, client=client, catalog='dev_coc', published_at=published_at)
+              except NotFound:
+                  if os.environ["DEV_OPERATION"] == "fail-before" and name == requested:
+                      with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+                          print("expected_failure=true", file=out)
+                  raise
+              print('downloaded', name)
+          PY
+      - name: Publish data and stage the complete DEV release
+        id: stage
+        if: inputs.operation != 'rollback-restore' && steps.reuse.outputs.reused != 'true' && steps.download.outcome == 'success'
+        continue-on-error: ${{ inputs.operation == 'fail-stage' }}
+        env:
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id || steps.reuse.outputs.id }}
+          PREVIOUS_ID: ${{ env.PREVIOUS_ID }}
+          STAGE_LIMIT: ${{ inputs.operation == 'fail-stage' && '1' || '20000' }}
+        run: |
+          if [[ "$DEV_OPERATION" != fail-stage ]]; then
+            bash web/ci/stage_dev.sh
+            exit
+          fi
+          if bash web/ci/stage_dev.sh 2> "$BASE_ROOT/stage-error.log"; then
+            echo "Staging unexpectedly accepted the one-file limit" >&2
+            exit 1
+          fi
+          cat "$BASE_ROOT/stage-error.log" >&2
+          grep -Eq 'paths exceed the validated limit of 1$' "$BASE_ROOT/stage-error.log" &&
+            echo 'expected_failure=true' >> "$GITHUB_OUTPUT"
+          exit 1
+      - name: Validate frontend, integration and deterministic restaging
+        id: integration
+        if: inputs.operation == 'validate'
+        env:
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id || steps.reuse.outputs.id }}
+          TEST_SCOPE: ${{ inputs.test_scope || 'smoke' }}
+        run: bash web/ci/integration_dev.sh
+      - name: Package validated DEV stage
+        id: package
+        if: inputs.operation == 'validate' && steps.integration.outcome == 'success'
+        env:
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id || steps.reuse.outputs.id }}
+          SOURCE_COMMIT: ${{ github.sha }}
+          SOURCE_REF: ${{ github.ref }}
+          VALIDATION_RUN_ID: ${{ github.run_id }}
+          VALIDATION_WORKFLOW: ${{ github.workflow }}
+        run: |
+          IDENTITY=$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["release_identity"])' "$BASE_ROOT/stage-report.json")
+          [[ "$IDENTITY" =~ ^[a-f0-9]{64}$ ]]
+          mkdir -p "$BASE_ROOT/dev-stage-artifact"
+          cp "$BASE_ROOT/stage-report.json" "$BASE_ROOT/dev-stage-artifact/stage-report.json"
+          cp -r "$DEV_STAGE" "$BASE_ROOT/dev-stage-artifact/stage"
+          python - "$BASE_ROOT/dev-stage-artifact/metadata.json" "$IDENTITY" <<'PY'
+          import hashlib, json, os, sys
+          report = json.load(open(os.environ["BASE_ROOT"] + "/stage-report.json"))
+          snapshot = report["snapshot_id"]
+          manifest = os.environ["BASE_ROOT"] + "/dev-stage-artifact/stage/versions/" + snapshot + ".json"
+          manifest_sha256 = hashlib.sha256(open(manifest, "rb").read()).hexdigest()
+          if manifest_sha256 != report["manifest_sha256"]:
+              raise SystemExit("Manifest hash mismatch while packaging stage")
+          json.dump({
+              "release_identity": sys.argv[2],
+              "source_commit": os.environ["SOURCE_COMMIT"],
+              "source_ref": os.environ["SOURCE_REF"],
+              "validation_run_id": os.environ["VALIDATION_RUN_ID"],
+              "validation_workflow": os.environ["VALIDATION_WORKFLOW"],
+              "snapshot_id": os.environ["SNAPSHOT_ID"],
+              "catalog": "dev_coc",
+              "manifest_sha256": manifest_sha256,
+              "paths": report["paths"],
+              "generator": "web.dev_release+stage_dev.sh",
+          }, open(sys.argv[1], "w"), indent=2, sort_keys=True)
+          PY
+          echo "release_identity=$IDENTITY" >> "$GITHUB_OUTPUT"
+      - name: Preserve validated DEV stage
+        if: inputs.operation == 'validate' && steps.integration.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dev-stage-${{ steps.package.outputs.release_identity }}
+          retention-days: 2
+          if-no-files-found: error
+          path: ${{ env.BASE_ROOT }}/dev-stage-artifact
+      - name: Compare desired and active DEV release identities
+        id: compare
+        if: inputs.operation == 'publish' || inputs.operation == 'no-op'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          VALIDATED_IDENTITY: ${{ inputs.validated_identity }}
+        run: |
+          python - "$BASE_ROOT/stage-report.json" <<'PY'
+          import json, os, re, sys
+          expected = os.environ["VALIDATED_IDENTITY"]
+          with open(sys.argv[1]) as report:
+              actual = json.load(report)["release_identity"]
+          if expected and (not re.fullmatch(r"[a-f0-9]{64}", expected) or actual != expected):
+              raise SystemExit(f"Staged identity {actual} does not match the approved validation")
+          PY
+          python -m web.ci.live_dev "$BASE_ROOT/active-checked.json" --before "$ACTIVE_RELEASE" \
+            --stage-report "$BASE_ROOT/stage-report.json" --github-output "$GITHUB_OUTPUT"
+      - name: Assert identical release was skipped
+        if: inputs.operation == 'no-op'
+        env:
+          UNCHANGED: ${{ steps.compare.outputs.unchanged }}
+        run: test "$UNCHANGED" = true
+      - name: Deploy the validated DEV stage
+        id: deploy
+        if: inputs.operation == 'publish' && steps.compare.outputs.unchanged == 'false'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id || steps.reuse.outputs.id }}
+          WATCH_BROWSER: ${{ inputs.watch_browser }}
+          EXPECTED_REF: ${{ github.ref == 'refs/heads/feat/recovery-status-dev' && 'refs/heads/feat/recovery-status-dev' || 'refs/heads/experiment/web-serving-poc' }}
+        run: |
+          if [[ "$WATCH_BROWSER" != true ]]; then
+            bash web/ci/deploy_dev.sh
+            exit
+          fi
+          previous=$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["snapshot_id"])' "$ACTIVE_RELEASE")
+          node web/frontend/tests/dev-lifecycle.mjs https://clanreport-web-dev.clanreport.workers.dev \
+            "$previous" "$SNAPSHOT_ID" "$BASE_ROOT/browser-ready" &
+          browser=$!
+          trap 'kill "$browser" 2>/dev/null || true' EXIT
+          for attempt in {1..60}; do
+            [[ -f "$BASE_ROOT/browser-ready" ]] && break
+            kill -0 "$browser"
+            sleep 2
+          done
+          test -f "$BASE_ROOT/browser-ready"
+          kill -0 "$browser"
+          python -m web.ci.live_dev "$BASE_ROOT/active-checked.json" --before "$ACTIVE_RELEASE"
+          kill -0 "$browser"
+          bash web/ci/deploy_dev.sh
+          if wait "$browser"; then
+            echo "browser_transition=succeeded" >> "$GITHUB_OUTPUT"
+          else
+            echo "browser_transition=failed" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Verify the hosted DEV release
+        id: verify
+        if: inputs.operation == 'publish' || inputs.operation == 'no-op'
+        env:
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id || steps.reuse.outputs.id }}
+        run: bash web/ci/verify_dev.sh
+      - name: Run hosted browser checks
+        id: hosted
+        if: inputs.operation == 'publish' && inputs.watch_browser
+        env:
+          CLAN_LAB_URL: https://clanreport-web-dev.clanreport.workers.dev
+        run: |
+          npm test --prefix web/frontend -- hosted.spec.ts --output "$BASE_ROOT/playwright-hosted"
+      - name: Require retained-tab verification
+        id: browser_transition
+        if: always() && steps.deploy.outputs.browser_transition != ''
+        env:
+          TRANSITION: ${{ steps.deploy.outputs.browser_transition }}
+        run: test "$TRANSITION" = succeeded
+      - name: Exercise actual DEV rollback and restoration
+        id: rollback
+        if: inputs.operation == 'rollback-restore'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          ROLLBACK_VERSION: ${{ inputs.rollback_version }}
+          ROLLBACK_SNAPSHOT: ${{ inputs.rollback_snapshot }}
+          ROLLBACK_MANIFEST: ${{ inputs.rollback_manifest }}
+        run: |
+          python -m web.ci.rollback_dev --version "$ROLLBACK_VERSION" --snapshot "$ROLLBACK_SNAPSHOT" \
+            --manifest-sha256 "$ROLLBACK_MANIFEST" --before "$ACTIVE_RELEASE" --output "$BASE_ROOT/rollback-trial.json"
+      - name: Observe the resulting DEV release
+        id: after
+        if: always() && steps.before.outcome == 'success'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: python -m web.ci.live_dev "$BASE_ROOT/active-after.json"
+      - name: Collect operational record
+        id: record
+        if: always()
+        env:
+          WEB_DEPLOYMENT: ${{ steps.deploy.outputs.web_deployment }}
+          DEPLOY_OUTCOME: ${{ steps.deploy.outcome }}
+          VERIFY_OK: ${{ steps.verify.outputs.VERIFY_OK || steps.integration.outputs.VERIFY_OK }}
+          EXPECTED_FAILURE: ${{ steps.download.outputs.expected_failure || steps.stage.outputs.expected_failure }}
+          SKIP_UNCHANGED: ${{ steps.compare.outputs.unchanged }}
+          REQUESTED_SOURCE: ${{ inputs.operation == 'fail-before' && '20991231T235959Z-00000000' || inputs.source }}
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id || steps.reuse.outputs.id }}
+          FAILED_STEP: ${{ steps.lightweight.outcome == 'failure' && 'Lightweight test suites failed' || steps.before.outcome == 'failure' && 'Rollback target capture failed' || steps.snapshot.outcome == 'failure' && 'Snapshot resolution failed' || steps.download.outcome == 'failure' && 'Gold snapshot download or validation failed' || steps.stage.outcome == 'failure' && 'Release staging failed' || steps.integration.outcome == 'failure' && 'Validation or deterministic restaging failed' || steps.compare.outcome == 'failure' && 'Active release comparison failed' || steps.deploy.outcome == 'failure' && 'Deployment step failed' || steps.verify.outcome == 'failure' && 'Hosted verification failed' || steps.hosted.outcome == 'failure' && 'Hosted browser checks failed' || steps.browser_transition.outcome == 'failure' && 'Retained-tab verification failed after deployment' || steps.rollback.outcome == 'failure' && 'DEV rollback or restoration failed' || steps.after.outcome == 'failure' && 'Active release observation failed' || job.status != 'success' && 'Publication did not complete' || '' }}
+        run: |
+          export RECORD_PATH="$RUNNER_TEMP/publication-record.json"
+          echo "PUBLICATION_RECORD=$RECORD_PATH" >> "$GITHUB_ENV"
+          python -m web.ci.write_record
+      - name: Publish operational summary
+        if: always()
+        run: python -m web.ci.summarize | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Preserve lightweight DEV evidence
+        if: always() && env.BASE_ROOT != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dev-evidence
+          retention-days: 14
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/publication-record.json
+            ${{ env.BASE_ROOT }}/stage-report.json
+            ${{ env.BASE_ROOT }}/first-stage-report.json
+            ${{ env.BASE_ROOT }}/browser.json
+            ${{ env.BASE_ROOT }}/rollback-trial.json
+            ${{ env.DEV_STAGE }}/current.json
+            ${{ env.DEV_STAGE }}/versions/*.json
+      - name: Preserve failed browser diagnostics
+        if: always() && steps.integration.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dev-playwright-failures
+          retention-days: 7
+          if-no-files-found: ignore
+          path: |
+            ${{ env.BASE_ROOT }}/playwright-integration.json
+            ${{ env.BASE_ROOT }}/playwright-hosted.json
+            ${{ env.BASE_ROOT }}/playwright/**/trace.zip
+            ${{ env.BASE_ROOT }}/playwright/**/error-context.md
+            ${{ env.BASE_ROOT }}/playwright-hosted/**/trace.zip
+            ${{ env.BASE_ROOT }}/playwright-hosted/**/error-context.md
+      - name: Remove Gold, staging packages and browser output
+        if: always()
+        run: |
+          case "${BASE_ROOT:-}" in
+            "$RUNNER_TEMP"/clanreport-dev.*)
+              du -sh "$BASE_ROOT"
+              rm -r -- "$BASE_ROOT"
+              df -h "$RUNNER_TEMP"
+              ;;
+          esac
+
+  verify:
+    if: inputs.operation == 'verify' && (github.ref == 'refs/heads/experiment/web-serving-poc' || github.ref == 'refs/heads/feat/recovery-status-dev')
+    runs-on: ubuntu-latest
+    environment: cloudflare-dev
+    timeout-minutes: 15
+    env:
+      DEV_OPERATION: verify
+      WRANGLER_SEND_METRICS: 'false'
+      WRANGLER_HIDE_BANNER: 'true'
+    steps:
+      - name: Prepare verification directory
+        run: |
+          work=$(mktemp -d "$RUNNER_TEMP/clanreport-verify.XXXXXXXX")
+          echo "BASE_ROOT=$work" >> "$GITHUB_ENV"
+          echo "PUBLICATION_RECORD=$work/publication-record.json" >> "$GITHUB_ENV"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12.16"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "22.23.5"
+      - name: Verify the existing release against publication evidence
+        id: verify
+        env:
+          TARGET: ${{ inputs.environment }}
+          PUBLISH_RUN: ${{ inputs.verification_run }}
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          python -m pip install -r web/ci/requirements.txt
+          python -m web.ops check-env "$TARGET" --catalog dev_coc --worker clanreport-web-dev
+          [[ "$PUBLISH_RUN" =~ ^[0-9]+$ ]]
+          gh run download "$PUBLISH_RUN" --repo "$GITHUB_REPOSITORY" -n dev-evidence -D "$BASE_ROOT/source"
+          python -m web.ci.verify_dev_release --run-id "$PUBLISH_RUN" \
+            --evidence "$BASE_ROOT/source" --out "$BASE_ROOT"
+      - name: Run hosted browser checks without deployment
+        id: hosted
+        env:
+          CLAN_LAB_URL: https://clanreport-web-dev.clanreport.workers.dev
+        working-directory: web/frontend
+        run: |
+          npm ci
+          npx --no-install playwright install --with-deps chromium
+          npm test -- hosted.spec.ts --trace retain-on-failure --output "$BASE_ROOT/playwright-hosted"
+      - name: Record verification separately from publication
+        if: always()
+        env:
+          RECORD_PATH: ${{ env.PUBLICATION_RECORD }}
+          VERIFY_OK: ${{ steps.verify.outcome == 'success' && steps.hosted.outcome == 'success' }}
+          FAILED_STEP: ${{ steps.verify.outcome != 'success' && 'Existing DEV release verification failed' || steps.hosted.outcome != 'success' && 'Hosted browser checks failed' || '' }}
+        run: python -m web.ci.write_record
+      - name: Publish operational summary
+        if: always()
+        run: python -m web.ci.summarize | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Preserve verification evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dev-verification
+          retention-days: 14
+          path: |
+            ${{ env.PUBLICATION_RECORD }}
+            ${{ env.BASE_ROOT }}/active-*.json
+            ${{ env.BASE_ROOT }}/playwright-hosted
