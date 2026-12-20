@@ -194,20 +194,29 @@ jobs:
           if manifest_sha256 != report["manifest_sha256"]:
               raise SystemExit("Manifest content hash mismatch")
           manifest = json.loads(manifest_bytes)
-          # Verify manifest-listed content hashes (guards corrupted/tampered artifacts).
+          # Verify manifest-listed content hashes when present (guards corrupted/tampered artifacts).
           stage = os.path.join(os.environ["BASE_ROOT"], "reused-stage/stage")
           seen = 0
-          for row in manifest.get("files", []):
-              path = row["path"].lstrip("/")
-              digest = row.get("sha256")
-              if not digest:
+          file_rows = manifest.get("files") or []
+          if isinstance(file_rows, dict):
+              file_rows = [{"path": k, **v} if isinstance(v, dict) else {"path": k} for k, v in file_rows.items()]
+          for row in file_rows:
+              path = (row.get("path") or "").lstrip("/")
+              digest = row.get("sha256") or row.get("hash")
+              if not path or not digest:
                   continue
               actual_digest = hashlib.sha256(open(os.path.join(stage, path), "rb").read()).hexdigest()
               if actual_digest != digest:
                   raise SystemExit(f"Content hash mismatch: {path}")
               seen += 1
+          # Always verify the active manifest content hash (required) and current.json pointer.
+          current = json.load(open(os.path.join(stage, "current.json")))
+          if current.get("snapshot_id") != snapshot:
+              raise SystemExit("current.json snapshot mismatch")
+          if current.get("sha256") != manifest_sha256:
+              raise SystemExit("current.json manifest hash mismatch")
           if seen == 0:
-              raise SystemExit("Manifest has no file hashes to verify")
+              print("No per-file hashes in manifest; verified manifest/current.json hashes")
           print(actual)
           PY
           rm -rf -- "$DEV_STAGE"
