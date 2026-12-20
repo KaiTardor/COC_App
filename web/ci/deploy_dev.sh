@@ -2,7 +2,7 @@
 # Deploy only the validated stage to the isolated Worker.
 set -euo pipefail
 EXPECTED_WORKFLOW="${EXPECTED_WORKFLOW:-web-publication-dev}"
-EXPECTED_REF="${EXPECTED_REF:-refs/heads/feat/publication-efficiency}"
+EXPECTED_REF="${EXPECTED_REF:-refs/heads/experiment/web-serving-poc}"
 if [[ "${GITHUB_ACTIONS:-}" != true ||
       "${GITHUB_REF:-}" != "$EXPECTED_REF" ||
       "${GITHUB_WORKFLOW:-}" != "$EXPECTED_WORKFLOW" ]]; then
