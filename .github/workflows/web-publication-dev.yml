@@ -54,7 +54,7 @@ concurrency:
 
 jobs:
   publish:
-    if: inputs.operation != 'verify' && (github.ref == 'refs/heads/experiment/web-serving-poc' || github.ref == 'refs/heads/feat/recovery-status-dev')
+    if: inputs.operation != 'verify' && github.ref == 'refs/heads/feat/publication-efficiency'
     runs-on: ubuntu-latest
     environment: cloudflare-dev
     timeout-minutes: 60
@@ -120,7 +120,7 @@ jobs:
           VITE_CLANREQUEST_URL: ${{ vars.VITE_CLANREQUEST_URL }}
           VITE_TURNSTILE_SITE_KEY: ${{ vars.VITE_TURNSTILE_SITE_KEY }}
         run: |
-          if [[ "$GITHUB_REF" == "refs/heads/feat/recovery-status-dev" ]]; then
+          if [[ "$GITHUB_REF" == "refs/heads/feat/publication-efficiency" ]]; then
             test "$VITE_CLANREQUEST_URL" = "https://coc-activation-dev.clanreport.workers.dev/request"
             test -n "$VITE_TURNSTILE_SITE_KEY"
           fi
@@ -364,7 +364,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           SNAPSHOT_ID: ${{ steps.snapshot.outputs.id || steps.reuse.outputs.id }}
           WATCH_BROWSER: ${{ inputs.watch_browser }}
-          EXPECTED_REF: ${{ github.ref == 'refs/heads/feat/recovery-status-dev' && 'refs/heads/feat/recovery-status-dev' || 'refs/heads/experiment/web-serving-poc' }}
+          EXPECTED_REF: refs/heads/feat/publication-efficiency
         run: |
           if [[ "$WATCH_BROWSER" != true ]]; then
             bash web/ci/deploy_dev.sh
@@ -488,7 +488,7 @@ jobs:
           esac
 
   verify:
-    if: inputs.operation == 'verify' && (github.ref == 'refs/heads/experiment/web-serving-poc' || github.ref == 'refs/heads/feat/recovery-status-dev')
+    if: inputs.operation == 'verify' && github.ref == 'refs/heads/feat/publication-efficiency'
     runs-on: ubuntu-latest
     environment: cloudflare-dev
     timeout-minutes: 15
