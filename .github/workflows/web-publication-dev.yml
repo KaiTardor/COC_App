@@ -155,7 +155,7 @@ jobs:
           test -f "$BASE_ROOT/reused-stage/stage-report.json"
           test -f "$BASE_ROOT/reused-stage/stage/current.json"
           python - "$BASE_ROOT/reused-stage/stage-report.json" "$BASE_ROOT/reused-stage/metadata.json" <<'PY'
-          import json, os, sys
+          import hashlib, json, os, sys
           report = json.load(open(sys.argv[1]))
           meta_path = sys.argv[2]
           meta = json.load(open(meta_path)) if os.path.exists(meta_path) else {}
@@ -163,17 +163,46 @@ jobs:
           actual = report["release_identity"]
           if actual != expected:
               raise SystemExit(f"Validated identity mismatch: {actual} != {expected}")
-          if meta.get("release_identity") and meta["release_identity"] != actual:
-              raise SystemExit("Artifact metadata identity mismatch")
+          for field in ("release_identity", "snapshot_id", "manifest_sha256", "paths"):
+              if field in meta and meta[field] != report.get(field):
+                  raise SystemExit(f"Artifact metadata mismatch: {field}")
           source = os.environ["EXPECTED_SOURCE"].strip()
           if source and source != "latest" and report["snapshot_id"] != source:
               raise SystemExit(f"Validated snapshot mismatch: {report['snapshot_id']} != {source}")
           revision = os.environ["EXPECTED_REVISION"].strip()
           if revision and meta.get("source_commit") and meta["source_commit"] != revision:
               raise SystemExit("Validated source commit mismatch")
-          for key in ("manifest_sha256", "snapshot_id", "paths"):
-              if not report.get(key):
-                  raise SystemExit(f"Missing stage report field: {key}")
+          required_meta = ("source_commit", "source_ref", "validation_run_id", "validation_workflow", "catalog", "manifest_sha256")
+          missing = [k for k in required_meta if not meta.get(k)]
+          if missing:
+              raise SystemExit(f"Missing artifact metadata: {missing}")
+          if meta.get("catalog") != "dev_coc":
+              raise SystemExit("Artifact catalog mismatch")
+          if str(meta.get("validation_run_id")) != os.environ["VALIDATION_RUN"]:
+              raise SystemExit("Artifact validation_run_id mismatch")
+          if meta.get("validation_workflow") != "web-publication-dev":
+              raise SystemExit("Artifact validation workflow mismatch")
+          snapshot = report["snapshot_id"]
+          manifest_path = os.path.join(os.environ["BASE_ROOT"], "reused-stage/stage/versions", snapshot + ".json")
+          manifest_bytes = open(manifest_path, "rb").read()
+          manifest_sha256 = hashlib.sha256(manifest_bytes).hexdigest()
+          if manifest_sha256 != report["manifest_sha256"]:
+              raise SystemExit("Manifest content hash mismatch")
+          manifest = json.loads(manifest_bytes)
+          # Verify manifest-listed content hashes (guards corrupted/tampered artifacts).
+          stage = os.path.join(os.environ["BASE_ROOT"], "reused-stage/stage")
+          seen = 0
+          for row in manifest.get("files", []):
+              path = row["path"].lstrip("/")
+              digest = row.get("sha256")
+              if not digest:
+                  continue
+              actual_digest = hashlib.sha256(open(os.path.join(stage, path), "rb").read()).hexdigest()
+              if actual_digest != digest:
+                  raise SystemExit(f"Content hash mismatch: {path}")
+              seen += 1
+          if seen == 0:
+              raise SystemExit("Manifest has no file hashes to verify")
           print(actual)
           PY
           rm -rf -- "$DEV_STAGE"
@@ -265,6 +294,9 @@ jobs:
         env:
           SNAPSHOT_ID: ${{ steps.snapshot.outputs.id || steps.reuse.outputs.id }}
           SOURCE_COMMIT: ${{ github.sha }}
+          SOURCE_REF: ${{ github.ref }}
+          VALIDATION_RUN_ID: ${{ github.run_id }}
+          VALIDATION_WORKFLOW: ${{ github.workflow }}
         run: |
           IDENTITY=$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["release_identity"])' "$BASE_ROOT/stage-report.json")
           [[ "$IDENTITY" =~ ^[a-f0-9]{64}$ ]]
@@ -272,14 +304,25 @@ jobs:
           cp "$BASE_ROOT/stage-report.json" "$BASE_ROOT/dev-stage-artifact/stage-report.json"
           cp -r "$DEV_STAGE" "$BASE_ROOT/dev-stage-artifact/stage"
           python - "$BASE_ROOT/dev-stage-artifact/metadata.json" "$IDENTITY" <<'PY'
-          import json, os, sys
+          import hashlib, json, os, sys
+          report = json.load(open(os.environ["BASE_ROOT"] + "/stage-report.json"))
+          snapshot = report["snapshot_id"]
+          manifest = os.environ["BASE_ROOT"] + "/dev-stage-artifact/stage/versions/" + snapshot + ".json"
+          manifest_sha256 = hashlib.sha256(open(manifest, "rb").read()).hexdigest()
+          if manifest_sha256 != report["manifest_sha256"]:
+              raise SystemExit("Manifest hash mismatch while packaging stage")
           json.dump({
               "release_identity": sys.argv[2],
               "source_commit": os.environ["SOURCE_COMMIT"],
+              "source_ref": os.environ["SOURCE_REF"],
+              "validation_run_id": os.environ["VALIDATION_RUN_ID"],
+              "validation_workflow": os.environ["VALIDATION_WORKFLOW"],
               "snapshot_id": os.environ["SNAPSHOT_ID"],
               "catalog": "dev_coc",
+              "manifest_sha256": manifest_sha256,
+              "paths": report["paths"],
               "generator": "web.dev_release+stage_dev.sh",
-          }, open(sys.argv[1], "w"))
+          }, open(sys.argv[1], "w"), indent=2, sort_keys=True)
           PY
           echo "release_identity=$IDENTITY" >> "$GITHUB_OUTPUT"
       - name: Preserve validated DEV stage
@@ -287,7 +330,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dev-stage-${{ steps.package.outputs.release_identity }}
-          retention-days: 7
+          retention-days: 2
           if-no-files-found: error
           path: ${{ env.BASE_ROOT }}/dev-stage-artifact
       - name: Compare desired and active DEV release identities
