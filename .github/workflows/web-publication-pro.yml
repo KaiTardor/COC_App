@@ -28,6 +28,12 @@ on:
       rollback_manifest:
         description: Captured PRO rollback manifest SHA-256
         default: ''
+      validation_run:
+        description: Optional successful preflight run ID whose staged artifact can be reused for publish
+        default: ''
+      validated_identity:
+        description: Optional release SHA-256 from that preflight stage
+        default: ''
 
 permissions:
   contents: read
@@ -127,9 +133,86 @@ jobs:
         run: |
           printf '{"snapshot_id":null,"web_deployment":null,"manifest_sha256":null,"release_identity":null}\n' > "$ACTIVE_RELEASE"
           echo "No active PRO release captured ($OPERATION)."
+      - name: Reuse a validated PRO stage
+        id: reuse
+        if: env.OPERATION == 'publish' && inputs.validation_run != '' && inputs.validated_identity != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VALIDATION_RUN: ${{ inputs.validation_run }}
+          VALIDATED_IDENTITY: ${{ inputs.validated_identity }}
+          EXPECTED_SOURCE: ${{ env.SOURCE_INPUT }}
+        run: |
+          [[ "$VALIDATION_RUN" =~ ^[0-9]+$ ]]
+          [[ "$VALIDATED_IDENTITY" =~ ^[a-f0-9]{64}$ ]]
+          gh run download "$VALIDATION_RUN" -R "$GITHUB_REPOSITORY" -n "dev-stage-$VALIDATED_IDENTITY" -D "$BASE_ROOT/reused-stage"
+          test -f "$BASE_ROOT/reused-stage/stage-report.json"
+          test -f "$BASE_ROOT/reused-stage/stage/current.json"
+          python - "$BASE_ROOT/reused-stage/stage-report.json" "$BASE_ROOT/reused-stage/metadata.json" <<'PY'
+          import hashlib, json, os, sys
+          report = json.load(open(sys.argv[1]))
+          meta_path = sys.argv[2]
+          meta = json.load(open(meta_path)) if os.path.exists(meta_path) else {}
+          expected = os.environ["VALIDATED_IDENTITY"]
+          actual = report["release_identity"]
+          if actual != expected:
+              raise SystemExit(f"Validated identity mismatch: {actual} != {expected}")
+          for field in ("release_identity", "snapshot_id", "manifest_sha256", "paths"):
+              if field in meta and meta[field] != report.get(field):
+                  raise SystemExit(f"Artifact metadata mismatch: {field}")
+          source = os.environ["EXPECTED_SOURCE"].strip()
+          if source and source != "latest" and report["snapshot_id"] != source:
+              raise SystemExit(f"Validated snapshot mismatch: {report['snapshot_id']} != {source}")
+          required_meta = ("source_commit", "source_ref", "validation_run_id", "validation_workflow", "catalog", "manifest_sha256")
+          missing = [k for k in required_meta if not meta.get(k)]
+          if missing:
+              raise SystemExit(f"Missing artifact metadata: {missing}")
+          if meta.get("catalog") != "pro_coc":
+              raise SystemExit("Artifact catalog mismatch")
+          if str(meta.get("validation_run_id")) != os.environ["VALIDATION_RUN"]:
+              raise SystemExit("Artifact validation_run_id mismatch")
+          if meta.get("validation_workflow") != "web-publication-pro":
+              raise SystemExit("Artifact validation workflow mismatch")
+          snapshot = report["snapshot_id"]
+          manifest_path = os.path.join(os.environ["BASE_ROOT"], "reused-stage/stage/versions", snapshot + ".json")
+          manifest_bytes = open(manifest_path, "rb").read()
+          if hashlib.sha256(manifest_bytes).hexdigest() != report["manifest_sha256"]:
+              raise SystemExit("Manifest content hash mismatch")
+          current = json.load(open(os.path.join(os.environ["BASE_ROOT"], "reused-stage/stage/current.json")))
+          if current.get("snapshot_id") != snapshot or current.get("sha256") != report["manifest_sha256"]:
+              raise SystemExit("current.json does not match the validated manifest")
+          manifest = json.loads(manifest_bytes)
+          stage = os.path.join(os.environ["BASE_ROOT"], "reused-stage/stage")
+          file_rows = manifest.get("files") or []
+          if isinstance(file_rows, dict):
+              file_rows = [{"path": k, **v} if isinstance(v, dict) else {"path": k} for k, v in file_rows.items()]
+          for row in file_rows:
+              path = (row.get("path") or "").lstrip("/")
+              digest = row.get("sha256") or row.get("hash")
+              if not path or not digest:
+                  continue
+              if hashlib.sha256(open(os.path.join(stage, path), "rb").read()).hexdigest() != digest:
+                  raise SystemExit(f"Content hash mismatch: {path}")
+          print(actual)
+          PY
+          rm -rf -- "$DEV_STAGE"
+          mv "$BASE_ROOT/reused-stage/stage" "$DEV_STAGE"
+          mv "$BASE_ROOT/reused-stage/stage-report.json" "$BASE_ROOT/stage-report.json"
+          echo "reused=true" >> "$GITHUB_OUTPUT"
+          python - "$BASE_ROOT/stage-report.json" "$GITHUB_OUTPUT" "$GITHUB_ENV" <<'PY'
+          import json, sys
+          report = json.load(open(sys.argv[1]))
+          previous = report.get('retained_snapshot_id') or ''
+          with open(sys.argv[2], "a") as out:
+              print(f"id={report['snapshot_id']}", file=out)
+              print(f"previous={previous}", file=out)
+              print("published_at=", file=out)
+          with open(sys.argv[3], "a") as env:
+              print(f"PREVIOUS_ID={previous}", file=env)
+              print(f"SNAPSHOT_ID={report['snapshot_id']}", file=env)
+          PY
       - name: Resolve the requested PRO snapshot
         id: snapshot
-        if: env.OPERATION != 'rollback-restore' && env.OPERATION != 'observe'
+        if: env.OPERATION != 'rollback-restore' && env.OPERATION != 'observe' && steps.reuse.outputs.reused != 'true'
         env:
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
           DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
@@ -143,12 +226,12 @@ jobs:
           python -m web.ci.resolve_snapshot "${active_arg[@]}" --source "$SOURCE"
       - name: Download validated PRO snapshot(s)
         id: download
-        if: env.OPERATION != 'rollback-restore' && env.OPERATION != 'observe'
+        if: env.OPERATION != 'rollback-restore' && env.OPERATION != 'observe' && steps.reuse.outputs.reused != 'true'
         env:
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
           DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
-          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
-          PREVIOUS_ID: ${{ steps.snapshot.outputs.previous }}
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id || steps.reuse.outputs.id }}
+          PREVIOUS_ID: ${{ steps.snapshot.outputs.previous || steps.reuse.outputs.previous }}
           GOLD_PUBLISHED_AT: ${{ steps.snapshot.outputs.published_at }}
         run: |
           echo "PREVIOUS_ID=$PREVIOUS_ID" >> "$GITHUB_ENV"
@@ -168,9 +251,9 @@ jobs:
           PY
       - name: Stage the complete PRO release
         id: stage
-        if: env.OPERATION != 'rollback-restore' && env.OPERATION != 'observe'
+        if: env.OPERATION != 'rollback-restore' && env.OPERATION != 'observe' && steps.reuse.outputs.reused != 'true'
         env:
-          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id || steps.reuse.outputs.id }}
           PREVIOUS_ID: ${{ env.PREVIOUS_ID }}
         run: |
           if [[ "$OPERATION" == bootstrap ]]; then
@@ -184,7 +267,7 @@ jobs:
         id: preflight_checks
         if: env.OPERATION == 'preflight'
         env:
-          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id || steps.reuse.outputs.id }}
         run: |
           python -m web.v3_oracle "$GOLD_ROOT/$SNAPSHOT_ID" "$BASE_ROOT/rankings.json"
           python -m web.verify_public_views "$GOLD_ROOT/$SNAPSHOT_ID" "$BASE_ROOT/v6-$SNAPSHOT_ID" "$BASE_ROOT/views.json" > "$BASE_ROOT/views-check.log"
@@ -204,6 +287,59 @@ jobs:
           print(f"Independent restage matched all {first['paths']} paths: {first['release_identity']}")
           print(f"Active manifest SHA-256: {first['manifest_sha256']}")
           PY
+      - name: Package validated PRO stage
+        id: package
+        if: env.OPERATION == 'preflight' && steps.preflight_checks.outcome == 'success'
+        env:
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
+          SOURCE_COMMIT: ${{ github.sha }}
+          SOURCE_REF: ${{ github.ref }}
+          VALIDATION_RUN_ID: ${{ github.run_id }}
+          VALIDATION_WORKFLOW: ${{ github.workflow }}
+        run: |
+          IDENTITY=$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["release_identity"])' "$BASE_ROOT/stage-report.json")
+          [[ "$IDENTITY" =~ ^[a-f0-9]{64}$ ]]
+          mkdir -p "$BASE_ROOT/dev-stage-artifact"
+          cp "$BASE_ROOT/stage-report.json" "$BASE_ROOT/dev-stage-artifact/stage-report.json"
+          cp -r "$DEV_STAGE" "$BASE_ROOT/dev-stage-artifact/stage"
+          python - "$BASE_ROOT/dev-stage-artifact/metadata.json" "$IDENTITY" <<'PY'
+          import hashlib, json, os, sys
+          report = json.load(open(os.environ["BASE_ROOT"] + "/stage-report.json"))
+          snapshot = report["snapshot_id"]
+          manifest = os.environ["BASE_ROOT"] + "/dev-stage-artifact/stage/versions/" + snapshot + ".json"
+          manifest_sha256 = hashlib.sha256(open(manifest, "rb").read()).hexdigest()
+          if manifest_sha256 != report["manifest_sha256"]:
+              raise SystemExit("Manifest hash mismatch while packaging stage")
+          json.dump({
+              "release_identity": sys.argv[2],
+              "source_commit": os.environ["SOURCE_COMMIT"],
+              "source_ref": os.environ["SOURCE_REF"],
+              "validation_run_id": os.environ["VALIDATION_RUN_ID"],
+              "validation_workflow": os.environ["VALIDATION_WORKFLOW"],
+              "snapshot_id": os.environ["SNAPSHOT_ID"],
+              "catalog": "pro_coc",
+              "manifest_sha256": manifest_sha256,
+              "paths": report["paths"],
+              "generator": "web.dev_release+stage_dev.sh",
+          }, open(sys.argv[1], "w"), indent=2, sort_keys=True)
+          PY
+          echo "release_identity=$IDENTITY" >> "$GITHUB_OUTPUT"
+      - name: Preserve validated PRO stage
+        if: env.OPERATION == 'preflight' && steps.preflight_checks.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dev-stage-${{ steps.package.outputs.release_identity }}
+          retention-days: 2
+          if-no-files-found: error
+          path: ${{ env.BASE_ROOT }}/dev-stage-artifact
+      - name: Verify numerical integrity of the staged PRO release
+        id: publish_checks
+        if: env.OPERATION == 'publish' && steps.reuse.outputs.reused != 'true'
+        env:
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id || steps.reuse.outputs.id }}
+        run: |
+          python -m web.v3_oracle "$GOLD_ROOT/$SNAPSHOT_ID" "$BASE_ROOT/rankings.json"
+          python -m web.verify_public_views "$GOLD_ROOT/$SNAPSHOT_ID" "$BASE_ROOT/v6-$SNAPSHOT_ID" "$BASE_ROOT/views.json" > "$BASE_ROOT/views-check.log"
       - name: Compare desired and active PRO release identities
         id: compare
         if: env.OPERATION == 'publish'
@@ -219,13 +355,13 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id || steps.reuse.outputs.id }}
         run: bash web/ci/deploy_dev.sh
       - name: Verify the hosted PRO release
         id: verify
         if: env.OPERATION == 'preflight' || env.OPERATION == 'publish' || env.OPERATION == 'bootstrap'
         env:
-          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id || steps.reuse.outputs.id }}
         run: |
           if [[ "$OPERATION" == preflight ]]; then
             echo "VERIFY_OK=true" >> "${GITHUB_OUTPUT:-/dev/null}"
@@ -294,8 +430,8 @@ jobs:
           VERIFY_OK: ${{ steps.verify.outputs.VERIFY_OK }}
           SKIP_UNCHANGED: ${{ steps.compare.outputs.unchanged }}
           REQUESTED_SOURCE: ${{ env.SOURCE_INPUT }}
-          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
-          FAILED_STEP: ${{ steps.before.outcome == 'failure' && 'Active release capture failed' || steps.snapshot.outcome == 'failure' && 'Snapshot resolution failed' || steps.download.outcome == 'failure' && 'Gold snapshot download or validation failed' || steps.stage.outcome == 'failure' && 'Release staging failed' || steps.preflight_checks.outcome == 'failure' && 'Preflight integrity or deterministic restaging failed' || steps.compare.outcome == 'failure' && 'Active release comparison failed' || steps.deploy.outcome == 'failure' && 'Deployment failed' || steps.verify.outcome == 'failure' && 'Hosted verification failed' || steps.rollback.outcome == 'failure' && 'Rollback or restoration failed' || steps.after.outcome == 'failure' && (env.OPERATION == 'publish' || env.OPERATION == 'bootstrap') && 'Post-deployment verification mismatch' || steps.after.outcome == 'failure' && 'Active release observation failed' || job.status != 'success' && 'Publication did not complete' || '' }}
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id || steps.reuse.outputs.id }}
+          FAILED_STEP: ${{ steps.before.outcome == 'failure' && 'Active release capture failed' || steps.snapshot.outcome == 'failure' && 'Snapshot resolution failed' || steps.download.outcome == 'failure' && 'Gold snapshot download or validation failed' || steps.stage.outcome == 'failure' && 'Release staging failed' || steps.preflight_checks.outcome == 'failure' && 'Preflight integrity or deterministic restaging failed' || steps.publish_checks.outcome == 'failure' && 'Published stage integrity check failed' || steps.compare.outcome == 'failure' && 'Active release comparison failed' || steps.deploy.outcome == 'failure' && 'Deployment failed' || steps.verify.outcome == 'failure' && 'Hosted verification failed' || steps.rollback.outcome == 'failure' && 'Rollback or restoration failed' || steps.after.outcome == 'failure' && (env.OPERATION == 'publish' || env.OPERATION == 'bootstrap') && 'Post-deployment verification mismatch' || steps.after.outcome == 'failure' && 'Active release observation failed' || job.status != 'success' && 'Publication did not complete' || '' }}
         run: |
           export RECORD_PATH="$RUNNER_TEMP/publication-record.json"
           echo "PUBLICATION_RECORD=$RECORD_PATH" >> "$GITHUB_ENV"

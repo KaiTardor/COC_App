@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from .contract import encode
 from .ci.live_dev import LiveAssets
-from .dev_release import capacity, load, release_identity, stage_release, validate
+from .dev_release import capacity, load, packed_bytes, release_identity, stage_release, validate
 from .ops import unchanged
 
 
@@ -60,6 +60,18 @@ class DevReleaseTest(unittest.TestCase):
         (self.root / "blobs" / f"{self.leaf}.json").unlink()
         with self.assertRaisesRegex(ValueError, "Missing referenced blob"):
             validate(self.root, {SNAPSHOT})
+
+    def test_reuses_blob_compression_estimates_without_changing_stage_validation(self):
+        blob = self.root / "blobs" / f"{self.leaf}.json"
+        data = blob.read_bytes()
+        estimates = {self.leaf: [len(data), packed_bytes(data)]}
+        baseline = validate(self.root, {SNAPSHOT})
+        with patch("web.dev_release.packed_bytes", wraps=packed_bytes) as measure:
+            self.assertEqual(validate(self.root, {SNAPSHOT}, blob_sizes=estimates), baseline)
+            self.assertFalse(any(args[0] == data for args, _ in measure.call_args_list))
+        blob.write_bytes(b"{}")
+        with self.assertRaisesRegex(ValueError, "Content-address mismatch"):
+            validate(self.root, {SNAPSHOT}, blob_sizes=estimates)
 
     def test_corrupt_blob_and_private_artifact(self):
         path = self.root / "blobs" / f"{self.leaf}.json"
