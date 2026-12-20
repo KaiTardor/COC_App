@@ -147,6 +147,7 @@ jobs:
         run: |
           VALIDATION_RUN="${VALIDATED_STAGE%%:*}"
           VALIDATED_IDENTITY="${VALIDATED_STAGE##*:}"
+          export VALIDATION_RUN VALIDATED_IDENTITY
           echo "VALIDATED_IDENTITY=$VALIDATED_IDENTITY" >> "$GITHUB_ENV"
           [[ "$VALIDATION_RUN" =~ ^[0-9]+$ ]]
           [[ "$VALIDATED_IDENTITY" =~ ^[a-f0-9]{64}$ ]]
