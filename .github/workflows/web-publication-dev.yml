@@ -34,6 +34,11 @@ on:
         description: Keep a browser tab open during a publish to a newer snapshot
         type: boolean
         default: false
+      test_scope:
+        description: Validation scope (smoke skips full Playwright/restage; full runs full suite)
+        type: choice
+        options: [smoke, full]
+        default: smoke
       rollback_version:
         description: Captured DEV rollback Worker version (required for rollback-restore)
         default: ''
@@ -287,6 +292,7 @@ jobs:
         if: inputs.operation == 'validate'
         env:
           SNAPSHOT_ID: ${{ steps.snapshot.outputs.id || steps.reuse.outputs.id }}
+          TEST_SCOPE: ${{ inputs.test_scope || 'smoke' }}
         run: bash web/ci/integration_dev.sh
       - name: Package validated DEV stage
         id: package

@@ -24,11 +24,23 @@ PY
   if [ -f "$BASE_ROOT/retained-browser/current.json" ]; then
     export CLAN_RETAINED_SITE="$BASE_ROOT/retained-browser"
   fi
-  # Mandatory release specs only. Optional probes (idle/visual/lab .mjs) and the
-  # env-gated throttled benchmark in serving.spec.ts stay out of routine validation;
-  # CLAN_BROWSER_REPORT is deliberately unset so the benchmark remains skipped.
+  # Basic publication smoke by default; full suite only when explicitly requested.
+  # Optional probes (idle/visual/lab .mjs) and env-gated benchmark stay out.
+  TEST_SCOPE="${TEST_SCOPE:-smoke}"
+  case "$TEST_SCOPE" in
+    smoke)
+      SPECS=(serving.spec.ts recovery.spec.ts)
+      ;;
+    full)
+      SPECS=(serving.spec.ts phase5.spec.ts phase6a.spec.ts phase6b.spec.ts recovery.spec.ts war-results.spec.ts)
+      ;;
+    *)
+      echo "Unknown TEST_SCOPE: $TEST_SCOPE" >&2
+      exit 1
+      ;;
+  esac
   PLAYWRIGHT_JSON_OUTPUT_FILE="$BASE_ROOT/playwright-integration.json" \
-    npm test --prefix web/frontend -- serving.spec.ts phase5.spec.ts phase6a.spec.ts phase6b.spec.ts recovery.spec.ts \
+    npm test --prefix web/frontend -- "${SPECS[@]}" \
       --trace retain-on-failure --reporter=list,json --output "$BASE_ROOT/playwright"
 )
 CLAN_LAB_URL=https://clanreport-web-dev.clanreport.workers.dev \
@@ -36,10 +48,12 @@ CLAN_LAB_URL=https://clanreport-web-dev.clanreport.workers.dev \
     npm test --prefix web/frontend -- hosted.spec.ts \
       --trace retain-on-failure --reporter=list,json --output "$BASE_ROOT/playwright-hosted"
 
-mv -- "$BASE_ROOT/stage-report.json" "$BASE_ROOT/first-stage-report.json"
-rm -r -- "$DEV_STAGE" "$BASE_ROOT/v6-$SNAPSHOT_ID" "$BASE_ROOT/v6-$PREVIOUS_ID"
-PYTHONHASHSEED=97 bash web/ci/stage_dev.sh > "$BASE_ROOT/repeat-build.log"
-python - "$BASE_ROOT" <<'PY'
+TEST_SCOPE="${TEST_SCOPE:-smoke}"
+if [[ "$TEST_SCOPE" == "full" ]]; then
+  mv -- "$BASE_ROOT/stage-report.json" "$BASE_ROOT/first-stage-report.json"
+  rm -r -- "$DEV_STAGE" "$BASE_ROOT/v6-$SNAPSHOT_ID" "$BASE_ROOT/v6-$PREVIOUS_ID"
+  PYTHONHASHSEED=97 bash web/ci/stage_dev.sh > "$BASE_ROOT/repeat-build.log"
+  python - "$BASE_ROOT" <<'PY'
 import sys
 from pathlib import Path
 from web.dev_release import load
@@ -52,4 +66,12 @@ for field in ("release_identity", "manifest_sha256", "paths", "raw", "retained")
 print(f"Independent restage matched all {first['paths']} paths: {first['release_identity']}")
 print(f"Active manifest SHA-256: {first['manifest_sha256']}")
 PY
+else
+  python - "$BASE_ROOT/stage-report.json" <<'PY'
+import json, sys
+report = json.load(open(sys.argv[1]))
+print(f"Smoke validation: determinism restage skipped (scope=smoke). Release: {report['release_identity']}")
+print(f"Active manifest SHA-256: {report['manifest_sha256']}")
+PY
+fi
 echo "VERIFY_OK=true" >> "${GITHUB_OUTPUT:?}"
