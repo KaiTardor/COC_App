@@ -231,7 +231,7 @@ function ProfileView({ snapshot, lang, kind, tag }: ViewProps & { kind: Kind; ta
   const availableTH = [...new Set((view === 'ataque' ? modalRows : selected).filter(row => number(row.stars) !== null &&
     (view === 'ataque' || number(row.defender_th) !== null) &&
     number(row.attacker_th) !== null).map(row => Number(row.attacker_th)))].sort((a, b) => b - a).map(String)
-  const ownTH = allowed(filters.get('ataque'), availableTH)
+  const ownTH = allowed(filters.get('ataque'), ['', ...availableTH])
   const resultFilter = allowed(filters.get('resultado'), ['', 'win', 'lose', 'tie'])
   const resultSelection = month || resultFilter ? { category: month || undefined, seriesKey: resultFilter || undefined } : undefined
   const roundFilter = /^\d+$/u.test(filters.get('ronda') ?? '') ? filters.get('ronda')! : ''
@@ -345,7 +345,7 @@ function ProfileView({ snapshot, lang, kind, tag }: ViewProps & { kind: Kind; ta
           options={['', ...rosterTHValues].map(value => [value, value ? `TH ${value}` : t('All', 'Todos')])}
           onChange={value => filters.update({ jugadores_th: value })} />}
         {view === 'ataque' && <Select label={t('Attacker TH', 'TH atacante')} value={ownTH}
-          options={availableTH.map(value => [value, `TH ${value}`])} onChange={value => filters.update({ ataque: value, defensa: '' })} />}
+          options={['', ...availableTH].map(value => [value, value ? `TH ${value}` : t('All', 'Todos')])} onChange={value => filters.update({ ataque: value, defensa: '' })} />}
         {view === 'defensa' && <Select label={t('Attacker TH', 'TH atacante')} value={defenseTH}
           options={['', ...[...new Set(modalRows.flatMap(row => typeof row.attacker_th === 'number' ? [String(row.attacker_th)] : []))]
             .sort((a, b) => Number(b) - Number(a))].map(value => [value, value ? `TH ${value}` : t('All', 'Todos')])}
@@ -546,7 +546,7 @@ function ProfileView({ snapshot, lang, kind, tag }: ViewProps & { kind: Kind; ta
         </>
       })()}
       {view === 'ataque' && (() => {
-        const observations = modalRows.filter(row => String(row.attacker_th) === ownTH)
+        const observations = modalRows.filter(row => !ownTH || String(row.attacker_th) === ownTH)
         const cells = group(selectRows(observations, month, '').filter(row => number(row.defender_th) !== null), ['defender_th'], attackStats)
         const visibleCells = defenderTH ? cells.filter(row => String(row.defender_th) === defenderTH) : cells
         const trend = calendarRows(group(observations.filter(row => !defenderTH || String(row.defender_th) === defenderTH),
