@@ -51,7 +51,7 @@ concurrency:
 
 jobs:
   publish:
-    if: inputs.operation != 'verify' && (github.ref == 'refs/heads/experiment/web-serving-poc' || github.ref == 'refs/heads/feat/recovery-status-dev')
+    if: inputs.operation != 'verify' && (github.ref == 'refs/heads/experiment/web-serving-poc' || github.ref == 'refs/heads/feat/recovery-status-dev' || github.ref == 'refs/heads/feat/optimize-asset-capacity')
     runs-on: ubuntu-latest
     environment: cloudflare-dev
     timeout-minutes: 60
@@ -374,7 +374,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           SNAPSHOT_ID: ${{ steps.snapshot.outputs.id || steps.reuse.outputs.id }}
           WATCH_BROWSER: ${{ inputs.watch_browser }}
-          EXPECTED_REF: ${{ github.ref == 'refs/heads/feat/recovery-status-dev' && 'refs/heads/feat/recovery-status-dev' || 'refs/heads/experiment/web-serving-poc' }}
+          EXPECTED_REF: ${{ github.ref == 'refs/heads/feat/optimize-asset-capacity' && 'refs/heads/feat/optimize-asset-capacity' || (github.ref == 'refs/heads/feat/recovery-status-dev' && 'refs/heads/feat/recovery-status-dev' || 'refs/heads/experiment/web-serving-poc') }}
         run: |
           if [[ "$WATCH_BROWSER" != true ]]; then
             bash web/ci/deploy_dev.sh
