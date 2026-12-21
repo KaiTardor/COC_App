@@ -14,6 +14,8 @@ from serving.validate_snapshot import validate_snapshot
 
 VERSION = 1
 ASSET_LIMIT = 25 * 1024**2
+# Un solo blob leído desde el móvil no debe superar este tamaño comprimido.
+MOBILE_BLOB_GZIP_LIMIT = 300 * 1024
 
 
 def json_value(value):
