@@ -110,7 +110,8 @@ function Examples({ snapshot, lang, kind }: ViewProps & { kind: Kind }) {
   </>
 }
 
-type RecoveryRow = { status: string; months_from: string | null; months_to: string | null }
+type RecoveryRow = { status?: string; months_from?: string | null; months_to?: string | null
+  cwl_status?: string; cwl_months_from?: string | null; cwl_months_to?: string | null }
 
 function recoveryLabel(lang: Lang, status: string) {
   const labels: Record<string, [string, string]> = {
@@ -120,6 +121,7 @@ function recoveryLabel(lang: Lang, status: string) {
     no_published_wars: ['No normal wars published for this window', 'No hay guerras normales publicadas para este periodo'],
     partial: ['Partial recovery', 'Recuperación parcial'],
     inaccessible: ['War log not public', 'Registro de guerras no público'],
+    unavailable: ['History not available from the provider', 'Histórico no disponible en el proveedor'],
     temporary_failure: ['Recovery will be retried', 'Volveremos a intentar la recuperación'],
   }
   const [en, es] = labels[status] ?? ['Recovery status unavailable', 'Estado de recuperación no disponible']
@@ -146,6 +148,8 @@ function ClanTrackingStatus({ snapshot, lang, tag }: ViewProps & { tag: string }
             : t('We can’t confirm whether this clan is being tracked.', 'No podemos confirmar si este clan está en seguimiento.')}
       {status && <span className="block mt-2">{t('Recovery:', 'Recuperación:')} {recoveryLabel(lang, status)}
         {row.value?.months_from && <> · {row.value.months_from}{row.value.months_to && ` → ${row.value.months_to}`}</>}.</span>}
+      {row.value?.cwl_status && <span className="block mt-1">{t('CWL recovery:', 'Recuperación CWL:')} {recoveryLabel(lang, row.value.cwl_status)}
+        {row.value.cwl_months_from && <> · {row.value.cwl_months_from}{row.value.cwl_months_to && ` → ${row.value.cwl_months_to}`}</>}.</span>}
       <span className="block mt-2">{t('To request a review, use “Request tracking” at the bottom of the page.',
         'Para pedir una revisión, pulsa «Solicitar seguimiento» al pie de página.')}</span>
     </Info>
