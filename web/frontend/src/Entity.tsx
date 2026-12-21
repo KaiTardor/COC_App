@@ -408,8 +408,8 @@ function ProfileView({ snapshot, lang, kind, tag }: ViewProps & { kind: Kind; ta
               {extra.identity && <Distribution rows={selected} lang={lang} />}
             </div>
             <DataTable lang={lang} title={t('Volume by season', 'Muestra por temporada')} rows={trend}
-              info={t('Attack usage uses records with both used and available attacks. Stars and triples use attacks with recorded stars.',
-                'El uso requiere ataques usados y disponibles. Estrellas y triples usan ataques con estrellas registradas.')}
+              info={t('Attack usage = attacks used / attacks available (only wars where both counts were recorded). Stars per attack and triple rate use attacks with recorded stars. Small samples are descriptive.',
+                'Uso de ataques = ataques usados / ataques disponibles (solo guerras con ambos datos). Las estrellas por ataque y la tasa de triples usan ataques con estrellas registradas. Las muestras pequeñas son solo orientativas.')}
               columns={[c('month', 'Season', 'Temporada'), c('war_type', 'War format', 'Modalidad'), attackUseColumn(lang), c('average', 'Stars/atk.', 'Est./ataque'),
                 rateColumn(lang, 'rate', 'Triples %', '% triples', 'scored'), { ...c('scored', 'Scored attacks', 'Ataques puntuados'), hidden: true }]} />
           </>
@@ -466,8 +466,8 @@ function ProfileView({ snapshot, lang, kind, tag }: ViewProps & { kind: Kind; ta
                   selected={roundSelection} onSelect={selection => toggleParam('ronda', selection.category)} />)}
             </div>
             <DataTable lang={lang} title={t('CWL round performance', 'Rendimiento por ronda CWL')} rows={rounds.filter(inRound)}
-              fixed compact info={t('Wars are recorded clan-war sides. Win rate uses known outcomes; stars per war uses wars with recorded stars. Attack use uses matched used and available counts.',
-                'Las guerras son observaciones del lado del clan. La tasa de victorias usa resultados conocidos; la media de estrellas usa guerras con estrellas registradas. El uso de ataques requiere ambos recuentos.') + ` ${outcomesInfo(lang)}`} columns={[
+              fixed compact info={t('Each row is a CWL round for this clan. Win rate = wins / wars with known result. Stars per war = total stars / wars with recorded stars. Attack use = attacks used / attacks available. Small samples are descriptive.',
+                'Cada fila es una ronda de CWL de este clan. Tasa de victorias = victorias / guerras con resultado conocido. Estrellas por guerra = estrellas totales / guerras con estrellas registradas. Uso de ataques = ataques usados / ataques disponibles. Las muestras pequeñas son solo orientativas.') + ` ${outcomesInfo(lang)}`} columns=[
               c('round_number', 'Round', 'Ronda'), warCountColumn(lang), { ...c('sample', 'Known results', 'Resultados conocidos'), hidden: true },
               ...outcomeColumns(lang), rateColumn(lang, 'rate', 'Win %', '% victorias'),
               c('average', 'Stars/war', 'Est./guerra'), { ...c('scored', 'Wars with stars', 'Guerras con estrellas'), hidden: true },
@@ -535,8 +535,8 @@ function ProfileView({ snapshot, lang, kind, tag }: ViewProps & { kind: Kind; ta
           {((metric !== 'volumen' && eligible.length >= 2) || (matrixAttacker && matrixDefender)) && <DataTable lang={lang} fixed
             title={matrixAttacker && matrixDefender ? t('Selected matchup', 'Cruce seleccionado')
               : t('Best and worst matchups (at least 10 valid attacks)', 'Cruces extremos (al menos 10 ataques válidos)')}
-            info={t('Matches compare observed attacker and defender TH. Extremes require at least ten qualifying attacks; small samples are descriptive.',
-              'Los cruces comparan el TH atacante y defensor observado. Los extremos requieren al menos diez ataques elegibles; son cifras descriptivas.')}
+            info={t('Each matchup compares attacker Town Hall vs defender Town Hall. Averages use attacks that match the current filters. “Best/worst” only appear when a matchup has at least 10 eligible attacks; smaller samples are descriptive.',
+              'Cada cruce compara el Ayuntamiento atacante con el defensor. Los promedios usan ataques que cumplen los filtros. Los “mejores/peores” solo aparecen con al menos 10 ataques elegibles; con menos muestra, el dato es orientativo.')}
             rows={matrixAttacker && matrixDefender
               ? cells.filter(row => String(row.attacker_th) === matrixAttacker && String(row.defender_th) === matrixDefender)
               : [eligible[0], eligible.at(-1)!]} columns={[c('attacker_th', 'Attacker TH', 'TH atacante'),
@@ -605,13 +605,13 @@ function ProfileView({ snapshot, lang, kind, tag }: ViewProps & { kind: Kind; ta
               selected={defenseTH ? { category: defenseTH } : undefined} onSelect={selection => toggleParam('th_defensa', selection.category)} />
           </div>
           <DataTable lang={lang} title={t('Defense by attacker TH', 'Defensa por TH atacante')} searchText={t('Search Town Hall', 'Buscar ayuntamiento')} rows={defenseTH ? cells.filter(row => String(row.attacker_th) === defenseTH) : cells}
-            info={t('Only attacks with a recorded attacker TH are included. Stars and triples use scored incoming attacks; destruction uses measured ones.',
-              'Solo se incluyen ataques con TH atacante registrado. Estrellas y triples usan ataques recibidos puntuados; la destrucción usa los medidos.')}
+            info={t('Only incoming attacks where the attacker Town Hall was recorded are included. Stars/triples are calculated from scored attacks; destruction from attacks with measured destruction.',
+              'Solo incluye ataques recibidos donde se conoce el Ayuntamiento atacante. Las estrellas/triples se calculan sobre ataques puntuados; la destrucción, sobre ataques con destrucción medida.')}
             columns={[c('attacker_th', 'Attacker TH', 'TH atacante'), c('average', 'Stars / attack', 'Estrellas / ataque'), c('sample', 'Scored', 'Puntuados'),
               rateColumn(lang, 'destruction', 'Destruction %', '% destrucción', 'measured')]} />
           <DataTable lang={lang} title={t('Defense history', 'Defensa histórica')} rows={selectRows(monthly, month, '')}
-            info={t('Each row pools captured incoming attacks with a recorded attacker TH, following the war format and TH filters.',
-              'Cada fila agrupa ataques recibidos capturados con TH atacante conocido según los filtros de modalidad y TH.')}
+            info={t('Each row groups incoming attacks captured in that season (with known attacker Town Hall), applying the current war-format and TH filters. Stars per attack and triple rate use scored attacks.',
+              'Cada fila agrupa los ataques recibidos capturados en esa temporada (con Ayuntamiento atacante conocido), aplicando los filtros actuales de modalidad y TH. Estrellas por ataque y tasa de triples usan ataques puntuados.')}
             columns={[c('month', 'Season', 'Temporada'), { ...c('attacks', 'Attacks received', 'Ataques recibidos'), hidden: true },
               c('sample', 'Scored', 'Puntuados'), c('average', 'Stars/atk.', 'Est./ataque'),
               rateColumn(lang, 'rate', 'Triple %', '% triples', 'sample')]} />
@@ -624,8 +624,8 @@ function ProfileView({ snapshot, lang, kind, tag }: ViewProps & { kind: Kind; ta
             onMetric={value => filters.update({ referencia: value })} onTh={value => filters.update({ referencia_th: value })}
             onMonth={category => selectMonthFormat({ category })} />}
         <DataTable lang={lang} fixed title={t('War-format comparison', 'Comparación por modalidad')}
-          info={t('Attack usage uses records with paired used/available counts. Triple rates use scored attacks; small samples are descriptive.',
-            'El uso requiere recuentos de ataques usados y disponibles. Los triples usan ataques puntuados; las muestras pequeñas son descriptivas.')}
+          info={t('Attack usage = attacks used / attacks available (only records with both counts). Triple rate = triples / scored attacks. Small samples are descriptive.',
+            'Uso de ataques = ataques usados / ataques disponibles (solo registros con ambos recuentos). Tasa de triples = triples / ataques puntuados. Las muestras pequeñas son solo orientativas.')}
           rows={group(rows, ['war_type'], playerSummary)} columns={[c('war_type', 'War format', 'Modalidad'),
             c('wars', 'Wars', 'Guerras'), c('scored', 'Scored', 'Puntuados'), rateColumn(lang, 'rate', 'Triple %', '% triples'),
             rateColumn(lang, 'usage', 'Attack use %', '% uso de ataques')]} />

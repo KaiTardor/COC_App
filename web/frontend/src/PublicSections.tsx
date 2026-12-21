@@ -87,8 +87,8 @@ export function Coverage({ snapshot, lang }: ViewProps) {
     {mode !== 'cwl' && (!normal.length ? <Empty lang={lang} message={t('No normal wars observed for this selection.',
       'No hay guerras normales observadas para la selección.')} /> : <>
       <DataTable lang={lang} title={t('Normal war capture coverage', 'Cobertura de captura de guerras normales')}
-        info={t('Coverage refers to wars observed in this dataset. Partial captures are possible.',
-          'La cobertura se refiere a guerras observadas en los datos. Puede haber capturas parciales.')}
+        info={t('This shows how much detail was captured for normal wars in each season: total wars observed, wars with attack details, wars with participant data, and wars with only clan-level results. Partial captures are possible.',
+          'Muestra cuánta información se capturó de las guerras normales por temporada: guerras observadas, guerras con detalle de ataques, con participantes y guerras que solo tienen resultado a nivel de clan. Puede haber capturas parciales.')}
         rows={normal} columns={[c('season', 'Season', 'Temporada'), c('wars', 'Wars', 'Guerras'),
           c('with_attacks', 'With attacks', 'Con ataques'), c('with_players', 'With participants', 'Con participantes'),
           { ...c('collective_only', 'Collective only', 'Solo resultados de clan'), hidden: true }]} />
