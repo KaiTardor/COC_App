@@ -15,7 +15,7 @@ from pathlib import Path
 from time import perf_counter, process_time
 
 from . import profiles, rankings, search
-from .contract import ASSET_LIMIT, distribution, encode, pinned_snapshot, slot, verify
+from .contract import ASSET_LIMIT, MOBILE_BLOB_GZIP_LIMIT, distribution, encode, pinned_snapshot, slot, verify
 from .publish import public_audit
 from .rank_layout import materialize
 
@@ -121,13 +121,18 @@ def repackage_search(source, blobs, kind, n):
         scores[index] = max(scores[index], math.ceil(math.log2(len(rows) + 1) * 8))
     count_dirs = [blobs.add(f"{route}/counts/{i // 4096}", base64.b64encode(scores[i:i + 4096]).decode())
                   for i in range(0, len(scores), 4096)]
+    # Larger leaves reduce the number of static assets substantially.
+    # Each leaf stays below the small-mobile-read ceiling.
+    mobile_target = MOBILE_BLOB_GZIP_LIMIT
+    if mobile_target > ASSET_LIMIT:
+        raise ValueError("Mobile read ceiling exceeds the asset limit")
     return {
         "tag": blobs.hash_buckets(f"{route}/tag", tags.items(), n),
         "tagAlphabet": "".join(sorted(set("".join(tags)))),
         "tagLengths": sorted({len(tag) for tag in tags}),
         "lex": blobs.add(f"{route}/lex", lex_directories),
-        "short": blobs.adaptive(f"{route}/short", short, 75_000, short=True, paged=True),
-        "grams": blobs.adaptive(f"{route}/grams", grams, 165_000, paged=True),
+        "short": blobs.adaptive(f"{route}/short", short, mobile_target, short=True, paged=True),
+        "grams": blobs.adaptive(f"{route}/grams", grams, mobile_target, paged=True),
         "counts": blobs.add(f"{route}/counts", count_dirs),
         "count": len(tags),
     }
@@ -175,7 +180,7 @@ def ranking_data(source, blobs):
                     coverage["largest_hot_gzip"] = max(coverage["largest_hot_gzip"], packed_bytes(encode(variants)))
         coverage["alias_populations"] += len(aliases)
         kinds[kind] = {
-            "cold": blobs.adaptive(f"{route}/cold", cold, 144_000),
+            "cold": blobs.adaptive(f"{route}/cold", cold, MOBILE_BLOB_GZIP_LIMIT),
             "hot": blobs.add(f"{route}/hot", {
                 name: blobs.add(f"{route}/hot/{name}", rows) for name, rows in hot.items()
             }),

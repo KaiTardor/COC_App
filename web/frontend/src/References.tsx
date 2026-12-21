@@ -78,21 +78,24 @@ export function References({ lang, rows, months, month, mode, defense = false, m
   })))
   const title = defense ? t('Defense against equivalent players', 'Defensa ante jugadores equivalentes')
     : t('Weighted peer benchmark', 'Referencia ponderada de ataques equivalentes')
+  const referenceInfo = <>
+    {t('The reference is the average of comparable players (not this player) in the same season, war format, attacker/defender TH, and division when recorded. “Player”/own values are this player’s own performance. Each cohort needs 30 peer observations from 3 peers and 5 comparable own observations; destruction uses measured attacks and its own sample. The reference is weighted by this player’s comparable mix.',
+      'La referencia es el promedio de jugadores comparables (no este jugador) en la misma temporada, modalidad, TH atacante/defensor y división cuando consta. Los valores «Jugador»/propios son el rendimiento de este jugador. Cada cohorte exige 30 observaciones de referencia de 3 jugadores y 5 observaciones propias comparables; la destrucción usa ataques medidos y su propia muestra. La referencia se pondera según la mezcla comparable de este jugador.')}
+    {' '}{t('pp means percentage points.', 'pp significa puntos porcentuales.')}
+    {defense && <> {t('Lower is better for defense.', 'En defensa, los valores menores son mejores.')}</>}
+  </>
   if (!rows.length) return <Empty lang={lang} message={t('No equivalent reference observations.', 'Sin observaciones de referencia equivalentes.')} />
   return <>
     <section className="panel space-y-3">
       <div className="panel-heading"><h2>{title}</h2><Info label={t('About the equivalent reference', 'Acerca de la referencia equivalente')}>
-        {t('References match season, war format, attacker and defender TH, and division where recorded. They exclude this player. Totals count scored observations with both THs recorded. Each cohort needs 30 peer observations from three peers; each displayed rate needs five comparable own observations. Destruction requires a measurement and uses its own sample. References are weighted by the player’s matched mix.',
-          'Las referencias coinciden en temporada, modalidad, TH atacante y defensor, y división cuando consta. Excluyen al jugador. Los totales cuentan observaciones puntuadas con ambos TH registrados. Cada cohorte requiere 30 observaciones de tres pares; cada tasa mostrada requiere cinco observaciones propias comparables. La destrucción requiere medición y usa su propia muestra. La referencia se pondera por la mezcla comparable del jugador.')}
-        {' '}{t('pp means percentage points.', 'pp significa puntos porcentuales.')}
-        {defense && <> {t('Lower is better for defense.', 'En defensa, los valores menores son mejores.')}</>}
+        {referenceInfo}
       </Info></div>
       <div className="filter-row">
         <Select label={t('Reference metric', 'Métrica de referencia')} value={metric} options={available} onChange={onMetric} />
         {onTh && th && <button className="active-selection" type="button" onClick={() => onTh('')}>
           {t('Clear opponent TH', 'Quitar TH rival')}: {th} ×</button>}
       </div>
-      <DataTable lang={lang} title={title} heading={false} rows={compact} fixed columns={[
+      <DataTable lang={lang} title={title} heading={false} rows={compact} fixed info={referenceInfo} columns={[
         column('war_type', 'War format', 'Modalidad', lang),
         { key: 'matched', title: ownSample, render: row => <span tabIndex={0} className="sample-value">
           {fmt(lang, number(row.matched))}<span className="sample-detail">
@@ -106,17 +109,21 @@ export function References({ lang, rows, months, month, mode, defense = false, m
     </section>
     <div className="grid gap-4 lg:grid-cols-2">
       <Plot lang={lang} title={defense ? t('Defense vs reference', 'Defensa frente a referencia') : t('Player vs reference', 'Jugador frente a referencia')}
-        rows={paired(compact)} x="format" y="score" split="series" kind="bar" horizontal percentage={percentage} detail={row => String(row.note)} />
+        rows={paired(compact)} x="format" y="score" split="series" kind="bar" horizontal percentage={percentage} detail={row => String(row.note)}
+        info={referenceInfo} />
       <Plot lang={lang} title={t('Seasonal comparison with reference', 'Comparación con referencia por temporada')}
         rows={paired(timeline)} x="month" y="score" split="series" percentage={percentage} detail={row => String(row.note)}
-        selected={month ? { category: month } : undefined} onSelect={selection => { if (selection.category) onMonth(selection.category) }} />
+        selected={month ? { category: month } : undefined} onSelect={selection => { if (selection.category) onMonth(selection.category) }}
+        info={referenceInfo} />
       {!defense && gaps.length > 0 && <Plot lang={lang} title={t('Difference by opponent TH', 'Diferencia por TH rival')}
         rows={gaps} x="opponent_th" y="difference" kind="bar" horizontal signed={percentage ? 'percent' : 'stars'}
         selected={th ? { category: th } : undefined} onSelect={selection => { if (selection.category && onTh) onTh(selection.category === th ? '' : selection.category) }}
-        detail={row => `${ownName}: ${display(row.value)} · ${refName}: ${display(row.mean)}\n${ownSample}: ${fmt(lang, number(row.matched))} · ${refSample}: ${fmt(lang, number(row.peers))}`} />}
+        detail={row => `${ownName}: ${display(row.value)} · ${refName}: ${display(row.mean)}\n${ownSample}: ${fmt(lang, number(row.matched))} · ${refSample}: ${fmt(lang, number(row.peers))}`}
+        info={referenceInfo} />}
       {!defense && distribution.some(row => row.score !== null) && <Plot lang={lang}
         title={t('Star distribution vs equivalent reference', 'Distribución de estrellas frente a la referencia equivalente')}
-        rows={distribution} x="stars" y="score" split="series" kind="bar" percentage detail={row => String(row.note)} />}
+        rows={distribution} x="stars" y="score" split="series" kind="bar" percentage detail={row => String(row.note)}
+        info={referenceInfo} />}
     </div>
   </>
 }
