@@ -1,4 +1,5 @@
 import { lazy, Suspense } from 'react'
+import type { ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { group, number } from './analytics'
 import type { Row } from './data'
@@ -43,12 +44,13 @@ export function RosterScatter({ lang, rows, metric, onMetric }: { lang: Lang; ro
   </section>
 }
 
-export function Plot({ lang, title, rows, x, y, split, kind, stacked, percentage, normalized, horizontal, signed, order, selected, onSelect, detail }: {
+export function Plot({ lang, title, rows, x, y, split, kind, stacked, percentage, normalized, horizontal, signed, order, selected, onSelect, detail, info }: {
   lang: Lang; title: string; rows: Row[]; x: string; y: string; split?: string;
   kind?: 'line' | 'bar'; stacked?: boolean; percentage?: boolean; selected?: PlotSelection
   normalized?: boolean; horizontal?: boolean; signed?: 'percent' | 'stars'; order?: string[]
   onSelect?: (selection: PlotSelection & { seriesName?: string }) => void
   detail?: (row: Row) => string
+  info?: ReactNode
 }) {
   if (!rows.some(row => number(row[y]) !== null)) return <section className="panel"><h2>{title}</h2><Empty lang={lang} /></section>
   const labels = split ? [...new Set(rows.map(row => String(row[split] ?? '—')))] : [title]
@@ -62,10 +64,13 @@ export function Plot({ lang, title, rows, x, y, split, kind, stacked, percentage
        row => [x === 'division_name' ? divisionLabel(lang, String(row[x] ?? '—')) : String(row[x] ?? '—'),
          number(row[y]), detail?.(row)] as [string, number | null, string?]),
   }))
-  return <section className="panel"><h2>{title}</h2><Suspense fallback={<Status lang={lang} />}>
-    <Chart lang={lang} label={title} series={series} kind={kind} stacked={stacked} percentage={percentage} normalized={normalized}
-      horizontal={horizontal} signed={signed} order={order} selected={selected} onSelect={onSelect} />
-  </Suspense></section>
+  return <section className="panel">
+    <div className="panel-heading"><h2>{title}</h2>{info && <Info label={copy(lang, 'About this chart', 'Acerca de este gráfico')}>{info}</Info>}</div>
+    <Suspense fallback={<Status lang={lang} />}>
+      <Chart lang={lang} label={title} series={series} kind={kind} stacked={stacked} percentage={percentage} normalized={normalized}
+        horizontal={horizontal} signed={signed} order={order} selected={selected} onSelect={onSelect} />
+    </Suspense>
+  </section>
 }
 
 export function Matrix({ rows, lang, metric, sample, selected, onSelect }: {

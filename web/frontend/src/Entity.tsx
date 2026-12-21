@@ -476,13 +476,13 @@ function ProfileView({ snapshot, lang, kind, tag }: ViewProps & { kind: Kind; ta
           </>
         })()}
         <DataTable lang={lang} title={t('CWL division history', 'Temporadas y división registrada')}
-          info={t('Same season and division: at least five own results, three other clans and 30 peer results. The reference rate weights each known war result equally.',
-            'Misma temporada y división: al menos cinco resultados propios, tres clanes pares y 30 resultados de referencia. La media pondera por igual cada guerra con resultado conocido.')}
+          info={t('Each row compares this clan with other clans in the same CWL season and division (the reference). “Clan win rate” is this clan’s win rate; “Reference mean” is the average win rate of comparable clans, weighting each known war result equally. A row appears only when there are at least 5 clan results, 3 comparable clans and 30 reference wars.',
+            'Cada fila compara este clan con otros clanes de la misma temporada y división de CWL (la referencia). «Tasa del clan» es el porcentaje de victorias de este clan; «Media de referencia» es la tasa media de los clanes comparables, contando por igual cada guerra con resultado conocido. Solo se muestra cuando hay al menos 5 resultados propios, 3 clanes comparables y 30 guerras de referencia.')}
           rows={(extra.value ?? []).filter(row => !month || row.season === month).map(row => ({
             ...row, difference: number(row.win_rate) !== null && number(row.peer_win_rate) !== null ? Number(row.win_rate) - Number(row.peer_win_rate) : null,
           }))} columns={[
             c('season', 'Season', 'Temporada'), c('division_name', 'Division', 'División'),
-            rateColumn(lang, 'win_rate', 'Own win rate', 'Tasa de victorias', 'with_result'),
+            rateColumn(lang, 'win_rate', 'Clan win rate', 'Tasa del clan', 'with_result'),
             rateColumn(lang, 'peer_win_rate', 'Reference mean', 'Media de referencia', 'peer_wars'),
             differenceColumn(lang),
             c('peer_clans', 'Comparable clans', 'Clanes comparables'),
