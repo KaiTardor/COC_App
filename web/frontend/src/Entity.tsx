@@ -467,7 +467,7 @@ function ProfileView({ snapshot, lang, kind, tag }: ViewProps & { kind: Kind; ta
             </div>
             <DataTable lang={lang} title={t('CWL round performance', 'Rendimiento por ronda CWL')} rows={rounds.filter(inRound)}
               fixed compact info={t('Each row is a CWL round for this clan. Win rate = wins / wars with known result. Stars per war = total stars / wars with recorded stars. Attack use = attacks used / attacks available. Small samples are descriptive.',
-                'Cada fila es una ronda de CWL de este clan. Tasa de victorias = victorias / guerras con resultado conocido. Estrellas por guerra = estrellas totales / guerras con estrellas registradas. Uso de ataques = ataques usados / ataques disponibles. Las muestras pequeñas son solo orientativas.') + ` ${outcomesInfo(lang)}`} columns=[
+                'Cada fila es una ronda de CWL de este clan. Tasa de victorias = victorias / guerras con resultado conocido. Estrellas por guerra = estrellas totales / guerras con estrellas registradas. Uso de ataques = ataques usados / ataques disponibles. Las muestras pequeñas son solo orientativas.') + ` ${outcomesInfo(lang)}`} columns={[
               c('round_number', 'Round', 'Ronda'), warCountColumn(lang), { ...c('sample', 'Known results', 'Resultados conocidos'), hidden: true },
               ...outcomeColumns(lang), rateColumn(lang, 'rate', 'Win %', '% victorias'),
               c('average', 'Stars/war', 'Est./guerra'), { ...c('scored', 'Wars with stars', 'Guerras con estrellas'), hidden: true },
