@@ -43,7 +43,7 @@ PY
     npm test --prefix web/frontend -- "${SPECS[@]}" \
       --trace retain-on-failure --reporter=list,json --output "$BASE_ROOT/playwright"
 )
-CLAN_LAB_URL=https://clanreport-web-dev.clanreport.workers.dev \
+CLAN_LAB_URL=https://dev.clanreport.workers.dev \
   PLAYWRIGHT_JSON_OUTPUT_FILE="$BASE_ROOT/playwright-hosted.json" \
     npm test --prefix web/frontend -- hosted.spec.ts \
       --trace retain-on-failure --reporter=list,json --output "$BASE_ROOT/playwright-hosted"

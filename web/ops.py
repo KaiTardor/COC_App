@@ -7,8 +7,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ENVIRONMENTS = {
-    "dev": {"catalog": "dev_coc", "worker": "clanreport-web-dev"},
-    "pro": {"catalog": "pro_coc", "worker": "clanreport-web"},
+    "dev": {"catalog": "dev_coc", "worker": "dev"},
+    "pro": {"catalog": "pro_coc", "worker": "app"},
 }
 SNAPSHOT = re.compile(r"\d{8}T\d{6}Z-[a-f0-9]{8}")
 

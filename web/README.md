@@ -2,7 +2,7 @@
 
 ## Arquitectura
 
-Python y DuckDB validan dos snapshots Gold, generan las vistas públicas y las empaquetan con el frontend React y TypeScript. Cloudflare Static Assets sirve el resultado en un Worker aislado por entorno (`clanreport-web-dev`, `clanreport-web`). El navegador lee `/current.json`, verifica el hash de `/versions/<snapshot>.json` y utiliza ese manifiesto durante la sesión. `/blobs/<sha256>.json` y `/assets/` contienen archivos inmutables. La fecha del manifiesto es la creación del Gold; los tiempos de generación y despliegue quedan en informes operativos fuera del sitio.
+Python y DuckDB validan dos snapshots Gold, generan las vistas públicas y las empaquetan con el frontend React y TypeScript. Cloudflare Static Assets sirve el resultado en un Worker aislado por entorno (`dev`, `app`). El navegador lee `/current.json`, verifica el hash de `/versions/<snapshot>.json` y utiliza ese manifiesto durante la sesión. `/blobs/<sha256>.json` y `/assets/` contienen archivos inmutables. La fecha del manifiesto es la creación del Gold; los tiempos de generación y despliegue quedan en informes operativos fuera del sitio.
 
 Los manifiestos se serializan con claves ordenadas y los arrays conservan su orden. La suma de la vista `peers` tiene un orden de reducción explícito; DuckDB sigue ejecutando en paralelo. Se conservan los blobs necesarios para manifiestos que ya tienen los navegadores de los dos snapshots retenidos y los bundles del frontend activo. Si cambia un blob, se publica con una dirección nueva.
 
@@ -54,7 +54,7 @@ La validación se divide en tres niveles: las suites ligeras de Python y las spe
 
 ## PRO
 
-**web-publication-pro** publica `pro_coc` en `clanreport-web` (`https://clanreport-web.clanreport.workers.dev`) solo desde `main`. `publish` usa `cloudflare-pro-publish`; `bootstrap`, `rollback-restore`, `observe` y `preflight` siguen en `cloudflare-pro`, con aprobación. No modifica ingestión, modelos Gold, Render ni Streamlit.
+**web-publication-pro** publica `pro_coc` en `app` (`https://app.clanreport.workers.dev`) solo desde `main`. `publish` usa `cloudflare-pro-publish`; `bootstrap`, `rollback-restore`, `observe` y `preflight` siguen en `cloudflare-pro`, con aprobación. No modifica ingestión, modelos Gold, Render ni Streamlit.
 
 | Operación | Resultado esperado |
 |---|---|
@@ -77,7 +77,7 @@ La tarea no consulta `latest.json`. GitHub valida el snapshot, impide reemplazar
 ### Configuración manual requerida (propietario)
 
 1. Crear el entorno GitHub `cloudflare-pro` con revisores obligatorios, ramas de despliegue permitidas solo `main` y **no** habilitar “Prevent self-review” mientras el único revisor sea el propietario. Mantener `cloudflare-dev` aislado.
-2. Crear/confirmar el Worker `clanreport-web` en la cuenta Cloudflare de producción. Crear un token API dedicado de mínimos privilegios (Workers Scripts: Edit; Account Workers Scripts: Read; sin permisos de zona/DNS innecesarios). Guardarlo como `CLOUDFLARE_API_TOKEN` y `CLOUDFLARE_ACCOUNT_ID` en `cloudflare-pro`, separados de DEV.
+2. Crear/confirmar el Worker `app` en la cuenta Cloudflare de producción. Crear un token API dedicado de mínimos privilegios (Workers Scripts: Edit; Account Workers Scripts: Read; sin permisos de zona/DNS innecesarios). Guardarlo como `CLOUDFLARE_API_TOKEN` y `CLOUDFLARE_ACCOUNT_ID` en `cloudflare-pro`, separados de DEV.
 3. Guardar credenciales Databricks de solo lectura para `pro_coc` (`DATABRICKS_HOST`, `DATABRICKS_TOKEN`) en `cloudflare-pro`.
 4. El preflight inicial y el despliegue de bootstrap ya se ejecutaron. Para verificar la versión existente, ejecuta **web-publication-pro** en `main` con `operation=observe` y aprueba el entorno. Revisa `active_release` en `pro-evidence`; no vuelvas a ejecutar `bootstrap`.
 5. Si un cambio futuro requiere otro preflight, ejecútalo en un runner de GitHub Actions sin credenciales de escritura de Cloudflare. Revisa `pro-evidence`: rutas, bytes gzip, activo mayor y margen frente a 20.000 archivos / 25 MiB por activo, integridad numérica y reensamblado determinista.
@@ -105,7 +105,7 @@ La tarea no consulta `latest.json`. GitHub valida el snapshot, impide reemplazar
 - Habilita **On failure** en las notificaciones de la tarea de dispatch de Databricks. En la cuenta propietaria del PAT que dispara Actions, activa **Settings → Notifications → Actions → Email → Only notify for failed workflows**. Un dispatch rechazado falla la tarea final sin deshacer Gold; tras corregirlo, repara solo `dispatch_pro_publication` o despacha el mismo ID si no se creó ya un run. Un dispatch aceptado que posteriormente falla se investiga en Actions y `pro-evidence`. No reejecutes dbt ni la exportación para corregir un fallo de dispatch.
 - Después de cada exportación esperada, contrasta el ID con el registro del workflow y con `/current.json`; investiga si al cabo de dos horas sigue pendiente, fallido o atrasado. Revisa `capacity` en `pro-evidence`: alerta al 80 %, revisión prioritaria al 90 %, límite duro de 20.000 rutas o 25 MiB por recurso.
 - Renueva el PAT antes de que expire (aviso al propietario 14 días antes); ejecuta `put-secret` de nuevo sobre la misma clave, comprueba el siguiente dispatch natural y revoca el PAT anterior. Revisa también la expiración de las credenciales de despliegue de Cloudflare y lectura de Databricks de `cloudflare-pro`.
-- Para la prueba pública comparte primero `https://clanreport-web.clanreport.workers.dev` con los usuarios. Mantén Render accesible como alternativa y conserva sus enlaces mientras se valida el flujo automático. Si hay una incidencia, vuelve a dirigir usuarios a Render; cualquier reversión de versión Cloudflare requiere aprobación. No cambies DNS, Streamlit ni los Workers de activación durante esta prueba.
+- Para la prueba pública comparte primero `https://app.clanreport.workers.dev` con los usuarios. Mantén Render accesible como alternativa y conserva sus enlaces mientras se valida el flujo automático. Si hay una incidencia, vuelve a dirigir usuarios a Render; cualquier reversión de versión Cloudflare requiere aprobación. No cambies DNS, Streamlit ni los Workers de activación durante esta prueba.
 
 ### Capacidad y fallback
 

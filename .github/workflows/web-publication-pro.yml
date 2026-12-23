@@ -54,8 +54,8 @@ jobs:
       WRANGLER_HIDE_BANNER: 'true'
       ENVIRONMENT: pro
       CATALOG: pro_coc
-      WORKER: clanreport-web
-      PUBLIC_ORIGIN: https://clanreport-web.clanreport.workers.dev
+      WORKER: app
+      PUBLIC_ORIGIN: https://app.clanreport.workers.dev
       WRANGLER_CONFIG: web/cloudflare/wrangler.pro.jsonc
       RELEASE_MESSAGE_PREFIX: 'PRO release sha256:'
       ROLLBACK_MESSAGE: 'Approved PRO rollback and restoration'

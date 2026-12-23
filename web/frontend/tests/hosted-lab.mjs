@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { chromium, devices } from 'playwright'
 
 const [origin, oracleFile, output] = process.argv.slice(2)
-assert(/^https:\/\/clanreport-web-dev\.[a-z0-9-]+\.workers\.dev$/u.test(origin),
+assert(/^https:\/\/dev\.clanreport\.workers\.dev$/u.test(origin),
   'Hosted benchmark only accepts the isolated ClanReport DEV hostname')
 const oracle = JSON.parse(await readFile(oracleFile, 'utf8'))
 const repetitions = Number(process.env.CLAN_REPETITIONS ?? 4)

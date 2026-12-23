@@ -1,6 +1,6 @@
 {
   "$schema": "https://unpkg.com/wrangler@4.173.1/config-schema.json",
-  "name": "clanreport-web",
+  "name": "app",
   "compatibility_date": "2026-12-14",
   "workers_dev": true,
   "preview_urls": false,

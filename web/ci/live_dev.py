@@ -15,7 +15,7 @@ from web.dev_release import ASSET_LIMIT, BUNDLE, CONFIG, HASH, PUBLIC, SNAPSHOT,
 from web.ops import unchanged
 
 import os
-ORIGIN = os.environ.get("PUBLIC_ORIGIN", "https://clanreport-web-dev.clanreport.workers.dev")
+ORIGIN = os.environ.get("PUBLIC_ORIGIN", "https://dev.clanreport.workers.dev")
 WRANGLER = ("npx", "--yes", "wrangler@4.173.1")
 RELEASE_MESSAGE_PREFIX = os.environ.get("RELEASE_MESSAGE_PREFIX", "DEV release sha256:")
 # Backward-compatible alias
