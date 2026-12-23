@@ -2,7 +2,7 @@
 # Verify the deployed pointer, retained manifests, and representative data.
 set -euo pipefail
 : "${DEV_STAGE:?}" "${SNAPSHOT_ID:?}"
-ORIGIN="${PUBLIC_ORIGIN:-https://clanreport-web-dev.clanreport.workers.dev}"
+ORIGIN="${PUBLIC_ORIGIN:-https://dev.clanreport.workers.dev}"
 ENTRY=$(sed -n 's/.*src="\(\/assets\/index-[^"]*\.js\)".*/\1/p' "$DEV_STAGE/index.html")
 [ -n "$ENTRY" ] || { echo "No entry asset"; exit 1; }
 compare() {

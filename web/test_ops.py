@@ -8,10 +8,16 @@ from .ops import check_environment, record, summary, trend
 
 class OpsTest(unittest.TestCase):
     def test_environment_combinations(self):
-        self.assertEqual(check_environment("dev", "dev_coc", "clanreport-web-dev")["catalog"], "dev_coc")
-        for catalog, worker in [("pro_coc", "clanreport-web-dev"), ("dev_coc", "clanreport-web")]:
+        self.assertEqual(check_environment("dev", "dev_coc", "dev")["catalog"], "dev_coc")
+        self.assertEqual(check_environment("pro", "pro_coc", "app")["catalog"], "pro_coc")
+        for environment, catalog, worker in [
+            ("dev", "pro_coc", "dev"),
+            ("dev", "dev_coc", "app"),
+            ("pro", "dev_coc", "app"),
+            ("pro", "pro_coc", "dev"),
+        ]:
             with self.assertRaises(ValueError):
-                check_environment("dev", catalog, worker)
+                check_environment(environment, catalog, worker)
 
     def test_record_summary_and_trend(self):
         entry = record("dev", "20261206T175618Z-49a848df", "2026-12-06T17:56:18+00:00",

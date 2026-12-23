@@ -6,7 +6,7 @@ import { openRankings, waitForPublishedSnapshot } from './dev-lifecycle-actions.
 
 const [origin, previous, next, readyFile] = process.argv.slice(2)
 const snapshot = /^\d{8}T\d{6}Z-[a-f0-9]{8}$/u
-assert.equal(origin, 'https://clanreport-web-dev.clanreport.workers.dev')
+assert.equal(origin, 'https://dev.clanreport.workers.dev')
 assert(snapshot.test(previous) && snapshot.test(next) && next > previous)
 
 const browser = await chromium.launch({ executablePath: process.env.CLAN_CHROMIUM || undefined })

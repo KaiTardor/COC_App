@@ -20,7 +20,7 @@ const compiled = ts.transpileModule(await readFile(new URL('../src/data.ts', imp
 }).outputText
 const { connect } = await import('data:text/javascript;base64,' + Buffer.from(compiled).toString('base64'))
 let transfers = []
-const hosted = /^https:\/\/clanreport-web-dev\.[a-z0-9-]+\.workers\.dev$/u.test(site)
+const hosted = /^https:\/\/dev\.clanreport\.workers\.dev$/u.test(site)
 const network = globalThis.fetch
 globalThis.fetch = async (path, options) => {
   options?.signal?.throwIfAborted()

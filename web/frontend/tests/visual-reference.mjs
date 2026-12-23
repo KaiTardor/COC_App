@@ -4,7 +4,7 @@ import { chromium } from 'playwright'
 
 const [origin, output] = process.argv.slice(2)
 const render = origin === 'https://clanreport.onrender.com'
-if (!render && origin !== 'https://clanreport-web-dev.clanreport.workers.dev') {
+if (!render && origin !== 'https://dev.clanreport.workers.dev') {
   throw new Error('Expected the read-only Render reference or the isolated Cloudflare DEV URL')
 }
 const browser = await chromium.launch({ executablePath: process.env.CLAN_CHROMIUM || undefined })

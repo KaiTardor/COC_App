@@ -90,7 +90,7 @@ jobs:
           TARGET: ${{ inputs.environment || 'dev' }}
         run: |
           python -m web.ops check-env "$TARGET" \
-            --catalog dev_coc --worker clanreport-web-dev
+            --catalog dev_coc --worker dev
       - name: Prepare directories
         run: |
           df -h "$RUNNER_TEMP"
@@ -381,7 +381,7 @@ jobs:
             exit
           fi
           previous=$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["snapshot_id"])' "$ACTIVE_RELEASE")
-          node web/frontend/tests/dev-lifecycle.mjs https://clanreport-web-dev.clanreport.workers.dev \
+          node web/frontend/tests/dev-lifecycle.mjs https://dev.clanreport.workers.dev \
             "$previous" "$SNAPSHOT_ID" "$BASE_ROOT/browser-ready" &
           browser=$!
           trap 'kill "$browser" 2>/dev/null || true' EXIT
@@ -410,7 +410,7 @@ jobs:
         id: hosted
         if: inputs.operation == 'publish' && inputs.watch_browser
         env:
-          CLAN_LAB_URL: https://clanreport-web-dev.clanreport.workers.dev
+          CLAN_LAB_URL: https://dev.clanreport.workers.dev
         run: |
           npm test --prefix web/frontend -- hosted.spec.ts --output "$BASE_ROOT/playwright-hosted"
       - name: Require retained-tab verification
@@ -531,7 +531,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           python -m pip install -r web/ci/requirements.txt
-          python -m web.ops check-env "$TARGET" --catalog dev_coc --worker clanreport-web-dev
+          python -m web.ops check-env "$TARGET" --catalog dev_coc --worker dev
           [[ "$PUBLISH_RUN" =~ ^[0-9]+$ ]]
           gh run download "$PUBLISH_RUN" --repo "$GITHUB_REPOSITORY" -n dev-evidence -D "$BASE_ROOT/source"
           python -m web.ci.verify_dev_release --run-id "$PUBLISH_RUN" \
@@ -539,7 +539,7 @@ jobs:
       - name: Run hosted browser checks without deployment
         id: hosted
         env:
-          CLAN_LAB_URL: https://clanreport-web-dev.clanreport.workers.dev
+          CLAN_LAB_URL: https://dev.clanreport.workers.dev
         working-directory: web/frontend
         run: |
           npm ci

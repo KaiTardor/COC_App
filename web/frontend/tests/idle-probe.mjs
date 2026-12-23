@@ -1,6 +1,6 @@
 import { chromium } from 'playwright'
 
-const origin = 'https://clanreport-web-dev.clanreport.workers.dev'
+const origin = 'https://dev.clanreport.workers.dev'
 const browser = await chromium.launch({ executablePath: process.env.CLAN_CHROMIUM || undefined })
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
