@@ -39,7 +39,7 @@ Para validar la compatibilidad con un release anterior del mismo snapshot, defin
 
 ## DEV
 
-Ejecuta manualmente **web-publication-dev** en `experiment/web-serving-poc`, con `source=latest` o un ID fijado. Todas las operaciones requieren aprobación de `cloudflare-dev`. El workflow comprueba el catálogo y el Worker de DEV; un snapshot anterior al activo requiere una reversión.
+Ejecuta manualmente **web-publication-dev** en `develop`, con `source=latest` o un ID fijado. Todas las operaciones requieren aprobación de `cloudflare-dev`. El workflow comprueba el catálogo y el Worker de DEV; un snapshot anterior al activo requiere una reversión.
 
 | Operación | Resultado esperado |
 |---|---|
