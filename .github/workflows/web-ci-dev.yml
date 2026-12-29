@@ -4,13 +4,22 @@ on:
   push:
     branches: [feat/recovery-status-dev]
   pull_request:
-    branches: [main]
+    branches: [main, develop]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  seo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m unittest web.test_seo
+
   frontend:
     runs-on: ubuntu-latest
     defaults:

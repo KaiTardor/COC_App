@@ -112,3 +112,19 @@ La tarea no consulta `latest.json`. GitHub valida el snapshot, impide reemplazar
 Los límites guardados son 20.000 rutas por versión y 25 MiB por archivo (Cloudflare Static Assets). El preflight informa estado `ok/warning/critical` y falla si supera el límite. Si PRO se acerca al límite, primero reducir payloads/retención de compatibilidad antes de considerar un Worker de lectura o infraestructura de pago. La reversión usa la versión anterior verificada y la verificación hospedada.
 
 Los informes históricos y capturas anteriores se conservan en Git (`git show bd9b85c:web/PHASE7B.md`). Consulta los [límites de Static Assets](https://developers.cloudflare.com/workers/platform/limits/#static-assets) al revisar el presupuesto.
+
+## SEO e indexación pública
+
+La publicación PRO genera HTML inicial específico para siete páginas principales y un
+`sitemap.xml` determinista, con URLs canónicas en `https://app.clanreport.workers.dev`.
+DEV y local-pro conservan el bloqueo de rastreo e indexación. Las rutas dinámicas
+de perfiles y grupos utilizan un fallback noindex hasta disponer de una estrategia
+selectiva de cobertura y contenido; los filtros comparten la URL canónica de la
+sección. No se generan miles de nuevos assets ni se cambia Gold.
+
+Antes de publicar: `python -m unittest web.test_seo`. Después de la publicación
+PRO autorizada, comprobar el HTML y cabeceras HTTP de cada URL del sitemap,
+los perfiles y el robots.txt de ambos entornos. Registrar una propiedad de
+prefijo URL en Google Search Console, verificarla usando un método de propiedad
+disponible y enviar `sitemap.xml`. Si se adopta un dominio propio, actualizar
+`ORIGIN` y verificar/redirigir el host anterior antes de enviar el nuevo sitemap.
