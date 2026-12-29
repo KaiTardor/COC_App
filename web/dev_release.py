@@ -11,6 +11,7 @@ from pathlib import Path
 from .contract import ASSET_LIMIT
 from .optimize import VERSION, load, package, packed_bytes
 from .publish import public_audit
+from .seo import EXTRA_ASSETS, write_site
 
 
 SITE = Path(__file__).parent / "cloudflare"
@@ -132,7 +133,7 @@ def validate(stage, expected_ids, *, limit=LIMIT, warn=80, critical=90, environm
             raise ValueError(f"Unexpected symlink: {name}")
         if path.is_dir():
             continue
-        if not path.is_file() or not PUBLIC.fullmatch(name):
+        if not path.is_file() or not (PUBLIC.fullmatch(name) or (environment == "pro" and name in EXTRA_ASSETS)):
             raise ValueError(f"Asset outside allowlist: {name}")
         data = path.read_bytes()
         if len(data) > ASSET_LIMIT:
@@ -301,11 +302,10 @@ def stage_release(current, previous, dist, output, gold_root, activate, retain_f
         html = (dist / "index.html").read_text()
         if html.count("<html lang=\"en\">") != 1 or html.count("<head>") != 1:
             raise ValueError("Unexpected frontend entry HTML")
-        html = (html.replace('<html lang="en">', f'<html lang="en" data-environment="{environment}">', 1)
-                .replace('<head>', '<head>\n    <meta name="robots" content="noindex,nofollow,noarchive">', 1))
-        (site / "index.html").write_text(html, encoding="utf-8")
-        for name in ("_headers", "_redirects", "robots.txt"):
-            shutil.copyfile(SITE / name, site / name)
+        html = html.replace('<html lang="en">', f'<html lang="en" data-environment="{environment}">', 1)
+        write_site(site, html, environment, SITE)
+        if environment == "pro" and not all((site / name).is_file() for name in EXTRA_ASSETS):
+            raise ValueError("Incomplete PRO SEO assets")
         blob_sizes = {digest: sizes for report in reports for digest, sizes in report["files"].items()}
         checked = validate(site, ids, environment=environment, blob_sizes=blob_sizes, **limits)
         site.rename(output)
