@@ -9,9 +9,30 @@ compare() {
   curl -fsS --max-time 15 "$ORIGIN$1" | cmp -s "$DEV_STAGE$2" -
 }
 
+verify_seo() {
+  compare /robots.txt /robots.txt || return 1
+  if [ -f "$DEV_STAGE/sitemap.xml" ]; then
+    compare /sitemap.xml /sitemap.xml || return 1
+    for route in /clanes /jugadores /cwl /rankings /estadisticas /proyecto; do
+      compare "$route" "$route.html" || return 1
+    done
+    # The SPA must still serve a direct profile URL; the fallback remains noindex.
+    compare /clan/%23200 /seo-fallback.html || return 1
+    compare /player/%23200 /seo-fallback.html || return 1
+    for route in / /clanes /jugadores /cwl /rankings /estadisticas /proyecto; do
+      headers=$(curl -fsS --max-time 15 -D - -o /dev/null "$ORIGIN$route") || return 1
+      if grep -qi '^x-robots-tag:.*noindex' <<< "$headers"; then return 1; fi
+    done
+  else
+    headers=$(curl -fsS --max-time 15 -D - -o /dev/null "$ORIGIN/") || return 1
+    grep -qi '^x-robots-tag:.*noindex' <<< "$headers" || return 1
+  fi
+}
+
 verify() {
   compare / /index.html && compare "$ENTRY" "$ENTRY" &&
     compare /current.json /current.json && compare /frontend-assets.json /frontend-assets.json || return 1
+  verify_seo || return 1
   for manifest in "$DEV_STAGE"/versions/*.json; do
     path="/versions/${manifest##*/}"
     compare "$path" "$path" || return 1
