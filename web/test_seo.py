@@ -51,6 +51,21 @@ class SEOTest(unittest.TestCase):
         self.assertNotIn("/rankings ", redirects)
         self.assertEqual({p.name for p in site.iterdir()}, EXTRA_ASSETS | {"index.html", "robots.txt", "_headers", "_redirects"})
 
+    def test_google_verification_only_pro_home(self):
+        tag = 'name="google-site-verification"'
+        pro = self.stage("pro")
+        self.assertIn(
+            'content="O-M4uH8qvSTeiS7ikr209aFLuZufOJTX3zw08jlzcgc"',
+            (pro / "index.html").read_text()
+        )
+        for path in pro.glob("*.html"):
+            if path.name != "index.html":
+                self.assertNotIn(tag, path.read_text())
+        for env in ("dev", "local-pro"):
+            self.assertNotIn(
+                tag, (self.stage(env) / "index.html").read_text()
+            )
+
     def test_deterministic_generation(self):
         first, second = self.stage("pro"), self.stage("pro")
         self.assertEqual({p.name: p.read_bytes() for p in first.iterdir()},
