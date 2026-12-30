@@ -30,6 +30,8 @@ def seo_html(html, route=None):
     head = (f'<title>{escape(title)} | ClanReport</title>\n'
             f'    <meta name="description" content="{escape(description, quote=True)}">\n'
             f'    <link rel="canonical" href="{ORIGIN}{route}">')
+    if route == "/":
+        head += '\n    <meta name="google-site-verification" content="O-M4uH8qvSTeiS7ikr209aFLuZufOJTX3zw08jlzcgc" />'
     if len(re.findall(r"<title>.*?</title>", html, re.S)) != 1 or len(ROOT.findall(html)) != 1:
         raise ValueError("Unexpected SEO entry HTML")
     html = re.sub(r"<title>.*?</title>", lambda _: head, html, count=1, flags=re.S)
